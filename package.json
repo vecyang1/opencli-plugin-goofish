@@ -1,18 +1,20 @@
 {
   "name": "opencli-plugin-goofish",
-  "version": "1.9.4",
-  "description": "Production-grade Goofish (闲鱼) buyer order history, favorites, IM private messaging, profile, advanced search, fulfillment stats, and reasoning suite for OpenCLI",
+  "version": "1.10.0",
+  "description": "Goofish (闲鱼) read-only buyer intelligence, SQLite SSOT, rule explainability, evidence-backed price monitoring, read-only MCP server, and OpenCLI plugin",
   "type": "module",
   "main": "opencli-plugin.json",
   "bin": {
     "xy-chat": "bin/xy-chat.js",
-    "goofish": "bin/xy-chat.js"
+    "xy-chat-mcp": "bin/xy-chat-mcp.js"
   },
   "engines": {
     "node": ">=22.5.0"
   },
   "scripts": {
-    "test": "node --check clis/goofish/*.js && node --test tests/*.test.js",
+    "test": "node --check clis/goofish/*.js src/*.js bin/*.js && node --test tests/*.test.js",
+    "mcp": "node bin/xy-chat-mcp.js",
+    "install-cli": "bash scripts/install-cli.sh",
     "install-adapters": "bash scripts/install-adapters.sh"
   },
   "keywords": [

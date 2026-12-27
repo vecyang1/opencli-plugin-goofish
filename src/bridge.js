@@ -138,3 +138,93 @@ export function resolveChromeProfileDir(options = {}) {
   }
   return null;
 }
+
+function defaultIsExecutable(candidate) {
+  try {
+    fs.accessSync(candidate, fs.constants.X_OK);
+    return fs.statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function listFnmVersionBins(homeDir, readdir) {
+  const versionsDir = path.join(homeDir, '.local', 'share', 'fnm', 'node-versions');
+  try {
+    const entries = readdir(versionsDir)
+      .filter((name) => typeof name === 'string' && /^v?\d+/.test(name))
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    return entries.map((name) => path.join(versionsDir, name, 'installation', 'bin'));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Resolve an executable across PATH plus stable non-login shell locations
+ * (fnm default alias, fnm node-versions, Homebrew, /usr/local/bin, ~/.local/bin).
+ */
+export function resolveExecutable(name, options = {}) {
+  const env = options.env || process.env;
+  const homeDir = options.homeDir || env.HOME || os.homedir();
+  const isExecutable = options.isExecutable || defaultIsExecutable;
+  const readdir = options.readdir || ((dir) => fs.readdirSync(dir));
+  const explicit = String(options.explicit ?? '').trim();
+
+  if (explicit) {
+    if (explicit.includes(path.sep)) {
+      return isExecutable(explicit) ? explicit : null;
+    }
+    const foundExplicit = resolveExecutable(explicit, { ...options, explicit: '' });
+    if (foundExplicit) return foundExplicit;
+  }
+
+  const pathDirs = String(env.PATH || '').split(path.delimiter).filter(Boolean);
+  const candidateDirs = [
+    ...pathDirs,
+    path.join(homeDir, '.local', 'share', 'fnm', 'aliases', 'default', 'bin'),
+    ...listFnmVersionBins(homeDir, readdir),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    path.join(homeDir, '.local', 'bin'),
+  ];
+
+  const seen = new Set();
+  for (const dir of candidateDirs) {
+    if (!dir || seen.has(dir)) continue;
+    seen.add(dir);
+    const candidate = path.join(dir, name);
+    if (isExecutable(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Resolve the OpenCLI binary even in non-login shells where fnm is not initialized.
+ */
+export function resolveOpenCliBin(options = {}) {
+  const env = options.env || process.env;
+  const explicit = String(options.explicit ?? env.OPENCLI_BIN ?? '').trim();
+  return resolveExecutable('opencli', { ...options, explicit }) || explicit || 'opencli';
+}
+
+/**
+ * Prepend resolved binary directories (e.g. opencli and node) to PATH so child
+ * scripts with `#!/usr/bin/env node` shebangs work from stripped cron/GUI/MCP shells.
+ */
+export function buildChildEnv(baseEnv = process.env, binPaths = []) {
+  const existingDirs = String(baseEnv.PATH || '').split(path.delimiter).filter(Boolean);
+  const prepended = [];
+  for (const binPath of binPaths) {
+    const raw = String(binPath || '').trim();
+    if (!raw || !raw.includes(path.sep)) continue;
+    const dir = path.dirname(raw);
+    if (dir && !prepended.includes(dir) && !existingDirs.includes(dir)) {
+      prepended.push(dir);
+    }
+  }
+  return {
+    ...baseEnv,
+    PATH: [...prepended, ...existingDirs].join(path.delimiter),
+  };
+}

@@ -84,7 +84,7 @@
           <div class="stat-icon rose">🚨</div>
           <div class="stat-info">
             <div class="stat-num" id="statAlertingTasks">0</div>
-            <div class="stat-desc">发现低价突刺</div>
+            <div class="stat-desc" id="statAlertingDesc">发现低价突刺</div>
           </div>
         </div>
         <div class="stat-card">
@@ -129,7 +129,7 @@
                 <th>历史最低价</th>
                 <th>捕获频次</th>
                 <th>突刺次数</th>
-                <th>最近扫描</th>
+                <th>观测证据 / 新鲜度</th>
                 <th style="text-align: right;">操作</th>
               </tr>
             </thead>
@@ -499,6 +499,22 @@
         </div>
       </form>
     </div>
+  </div>
+
+  <!-- Drawer: 告警证据与观测时间线 -->
+  <div class="drawer-overlay" id="evidenceDrawerOverlay" aria-hidden="true">
+    <aside class="drawer-panel" id="evidenceDrawer" role="dialog" aria-modal="true" aria-labelledby="evidenceDrawerTitle">
+      <div class="modal-header">
+        <div>
+          <h3 style="font-size: 16px; font-weight: 700; color: #fff;" id="evidenceDrawerTitle">告警证据与观测时间线</h3>
+          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;" id="evidenceDrawerSubtitle">只读 SQLite SSOT 证据核对 · 时间按 Asia/Shanghai 展示</div>
+        </div>
+        <button class="modal-close" id="btnEvidenceClose" aria-label="关闭证据抽屉">&times;</button>
+      </div>
+      <div id="evidenceDrawerBody" class="drawer-body">
+        <div style="color: var(--text-muted); font-size: 13px;">点击任务行的「查看证据」加载详情。</div>
+      </div>
+    </aside>
   </div>
 
   <!-- Toast Notification Container -->

@@ -78,7 +78,13 @@ This document establishes the authoritative design tokens, visual hierarchy, int
    - `🔍 规则对账诊断器`: 4-stage filter pipeline (Positive include -> Negative exclude -> Price floor -> Target price) with pass/fail visual badge trees.
    - `🔄 Notion 双向同步`: Database connection status, sync logs, and schema fields.
 
-## 4. Verification & Responsive Contract
+## 4. Evidence Drawer & Read-Only Reconcile (2026-12-18 Contract)
+
+- Queue rows show freshness (`数据新鲜` / `数据已过期` / `待首次扫描`), stale alerting label (`历史低价快照`), `原商品链接`, and batch count (`单次快照` when `observation_batches <= 1`).
+- Slide-over `#evidenceDrawer` reads `GET /api/tasks/:id/evidence?limit=500` and displays `Asia/Shanghai` timestamps, source URL, low-price records, and timeline.
+- `POST /api/tasks/:id/scan`（「本地对账」）is strictly read-only (`mode: "local_cache_only"`, `remote_scan: false`, `persisted: false`).
+
+## 5. Verification & Responsive Contract
 
 - **Viewports Tested**:
   - Desktop: `1280x800` (Full grid with multi-column table layout).

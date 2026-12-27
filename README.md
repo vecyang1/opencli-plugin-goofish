@@ -1,69 +1,96 @@
-# 🐟 opencli-plugin-goofish (闲鱼 OpenCLI 生产级插件)
+# 🐟 opencli-plugin-goofish (闲鱼买手情报、SQLite SSOT 与证据链监控套件)
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%203.0-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![OpenCLI](https://img.shields.io/badge/OpenCLI-Plugin-orange.svg)](https://github.com/jackwener/opencli)
-[![Node: >=18](https://img.shields.io/badge/Node-%3E%3D18-green.svg)]()
+[![Node: >=22.5](https://img.shields.io/badge/Node-%3E%3D22.5-green.svg)]()
 
-> **闲鱼 (Goofish.com) 生产级 Agent-Native 终端适配器与数据自动化套件。**  
-> 一键通过 OpenCLI 操作闲鱼十余年历史订单拉取、收藏夹分类与降价监控、全网多维度二手搜索、完整 IM 私信收发与历史回溯、个人在售列表、账号安全认证状态与 AI 消费推断报表。
+> **聚焦只读买手研究、本地 SQLite 单一事实来源 (SSOT)、规则可解释性 (`pick`/`explain`)、证据链低价监控 (`watch`/Web 中控台) 与零依赖只读 MCP (`xy-chat-mcp`)。**
+
+---
+
+## ⚖️ 合规边界与双栈定位 (2026-10-07 平台规则)
+
+- **平台规则硬边界**：闲鱼《法律声明》（2026-10-07 生效）明确禁止未获事先书面许可的第三方智能体/自动化程序访问或操作闲鱼账号、商品、订单或 IM，也禁止绕过验证码/人机校验。
+- **非合规写入声明**：本仓库中的历史浏览器写入适配器（`edit` / `offline` / `relist` / `delete` / `chat` / `reply`）属于遗留 RPA 实验能力，**不能作为合规的自动发货或无人值守回复方案**。请勿在主卖家号上运行无人值守自动化。
+- **官方与授权卖家通道**：商用发布、SKU/库存管理、订单履约与自动发货，请使用官方或授权服务商通道——如**闲管家开放平台**（`open.goofish.pro`）、**阿奇索/鱼店长**或**闲鱼官方开放平台 ISV**（`open.goofish.com`）。生产部署中的 `/official` 闲管家控制台源码待从生产环境脱敏同步回本仓库。
+- **双栈分工（不重复造轮子）**：
+
+| 维度 | `opencli-plugin-goofish`（本仓库） | [`fancyboi999/goofish-cli`](https://github.com/fancyboi999/goofish-cli) | 官方/授权通道（闲管家 / 阿奇索 / ISV） |
+| :--- | :--- | :--- | :--- |
+| **定位** | 买手情报、SQLite SSOT、`pick`/`explain` 规则引擎、证据链低价告警、只读 MCP (`xy-chat-mcp`) | 轻量卖家日常、原生 WebSocket IM、社区 MCP 与合规自查技能 | 合规商品/SKU/库存/订单履约与卡密发货正门 |
+| **CLI 入口** | `xy-chat`、`xy-chat-mcp`、`opencli xianyu/goofish`（**不占用 `goofish` 命令名**） | `goofish`、`goofish-cli`（MCP）、`goofish-mcp` | 开放平台 OpenAPI / 后台控制台 |
+| **状态** | 与社区版无二进制冲突，可并行安装 | 上游活跃维护（Apache-2.0），基础能力直接复用 | 生产卖家主通道 |
 
 ---
 
 ## ⚡ 核心能力一览
 
-- 👤 **身份与主页画像**: `whoami`, `personal`, `account` (快速确认登录态、昵称、城市、粉丝、信用极好/优秀徽章与实人/支付宝认证)
-- 📦 **十余年历史订单**: `orders` (支持十余年跨页滚动加载、`全部/待付款/待发货/待收货/待评价/退款中` 状态筛选与关键词搜索)
-- ⭐ **收藏夹与降价监控**: `favorites` (支持分类Tab筛选、自动提取降价幅度如 `降¥179.00`、在售与已失效状态)
-- 🛍️ **全网高级搜索**: `search` (支持综合/新降价/新发布/价格排序、`--min-price` / `--max-price` 价格区间、8种商品标签筛选与分页跳转)
-- 💬 **完整 IM 私信交互**:
-  - `inbox`: 驱动虚拟滚动列表向下持续加载历史联系人 (`.rc-virtual-list-holder`)，提取交易状态与最新消息摘要。
-  - `messages`: 驱动逆序聊天容器向上自动滚动加载早期消息 (`#msg-list-container`)，精准区分发送方、文本与链接。
-  - `chat` / `reply`: 向联系人发送或回复私信，内置 `--dry-run` 空跑模式确保安全。
-- 📊 **智能消费与看板**: `reason` (统计总流水、高频卖家、待发货预警与消费画像), `stats` (一站式资产与待办看板)
-- 📑 **多格式数据导出**: `export` (一键将订单或收藏夹导出为交互式 HTML、Markdown 表格或 JSON 结构体)
+- 👤 **身份与主页画像**: `whoami`, `personal`, `account` (快速确认登录态、昵称、城市、粉丝、信用与认证状态)
+- 📦 **历史订单与资产沉淀**: `orders` (支持跨页滚动与关键词/状态检索，单向沉淀至本地 SQLite SSOT)
+- ⭐ **收藏夹与降价监控**: `favorites` (支持分类 Tab 筛选、提取降价幅度、在售/失效状态)
+- 🛍️ **全网高级搜索与规则引擎**: `search`, `detail`, `sku`, `seller`, `recommend`, `pick`, `explain` (8+ 硬件原型配件过滤、价格地板拦截、低价陷阱评估与 4 步可解释审计)
+- 📡 **证据链低价监控与中控台**: `watch`, `track`, `history`, `ui` (告警必带原商品链接、首末见时间、批次/单次快照标识与新鲜度；Web「本地对账」严格只读，不篡改历史计数)
+- 🧩 **零依赖只读 MCP (`xy-chat-mcp`)**: 10 个纯本地 SQLite/规则工具（`xy_stats`、`xy_orders`、`xy_favorites`、`xy_candidates`、`xy_reviews`、`xy_pick`、`xy_explain`、`xy_tasks`、`xy_watch_evidence`、`xy_rules`），不启动浏览器、无写操作
+- 💬 **私信与会话分析（只读优先）**: `inbox`, `messages`, `reviews`, `sync-chats` (提取历史沟通并动态投影卖家状态到 `candidates_view`)
+- 📊 **消费分析与导出**: `reason`, `stats`, `export` (Markdown / HTML / JSON)
 
 ---
 
 ## 🚀 安装与启用
 
-### 方式 1: 本地开发与链接 (推荐)
+### 方式 1: 本地安装 CLI 启动器 + OpenCLI 适配器 (推荐)
 ```bash
 # 1. 克隆本仓库到本地
 git clone https://github.com/vecyang1/opencli-plugin-goofish.git
 cd opencli-plugin-goofish
 
-# 2. 安装适配器到 OpenCLI 本地覆盖目录 (同时注册 goofish 与 xianyu 两个站点名)
+# 2. 安装非登录 Shell 安全的启动器至 ~/.local/bin (仅注册 xy-chat 与 xy-chat-mcp，不占用 goofish)
+npm run install-cli
+
+# 3. 安装适配器到 OpenCLI 本地覆盖目录 (同时注册 goofish 与 xianyu 两个站点名)
 npm run install-adapters
 ```
 
-`install-adapters` 会把 `clis/goofish/*.js` 以**真实文件**复制到 `~/.opencli/clis/goofish/`，再生成一份 `site:` 行改为 `'xianyu'` 的副本到 `~/.opencli/clis/xianyu/`，重启守护进程，并以 `opencli list` 同时列出两个站点的 `whoami` 作为回执。两点不能绕开：
+- **非登录 Shell / `fnm` 兼容**：`npm run install-cli` 会在 `~/.local/bin/` 生成 POSIX 启动器，自动按 `PATH → ~/.local/share/fnm/aliases/default/bin → ~/.local/share/fnm/node-versions/* → /opt/homebrew/bin → /usr/local/bin` 解析 `node`；`xy-chat` 内部同样通过 `src/bridge.js` 的 `resolveOpenCliBin()` 与 `buildChildEnv()` 动态解析 `opencli` 并补齐 `PATH`，避免 cron / GUI / AI 客户端下报 `env: node: No such file or directory`。
+- **双装无冲突**：`package.json` 的 `"bin"` 仅声明 `xy-chat` 与 `xy-chat-mcp`，可直接与 PyPI `fancyboi999/goofish-cli`（`goofish`）并行安装。
+
+`install-adapters` 会把 `clis/goofish/*.js` 以**真实文件**复制到 `~/.opencli/clis/goofish/`，再生成一份 `site:` 行改为 `'xianyu'` 的副本到 `~/.opencli/clis/xianyu/`，重启守护进程，并以 `opencli list` / `--help` 同时列出两个站点的 `whoami` 作为回执。两点不能绕开：
 
 - **OpenCLI 不加载符号链接**（v1.8.7 `dist/src/cli.js` 的 `listJsFiles` 只认真实目录与真实 `.js` 文件），把 `~/.opencli/clis/goofish` 做成软链会让 `opencli goofish *` 整站消失且没有任何报错。
 - **命令按适配器里的 `site:` 字段注册，不按目录名**。直接把 `site: 'goofish'` 的文件复制进 `xianyu/` 目录不会得到 `opencli xianyu *`。
 
 改完 `clis/goofish/` 之后必须重新运行 `npm run install-adapters`，否则正在运行的命令仍是旧副本；`npm test` 里的漂移守卫会在两处不一致时变红。
 
-### 方式 2: 使用 OpenCLI 插件管理器
+### 方式 2: 注册只读 MCP Server (`xy-chat-mcp`)
+零运行时依赖（仅使用 Node.js >=22.5 内置 `node:sqlite` 与 `node:readline`）。在任意支持 stdio MCP 的 AI 客户端中添加：
+
+```json
+{
+  "mcpServers": {
+    "xy-chat-intel": {
+      "command": "<YOUR_HOME>/.local/bin/xy-chat-mcp"
+    }
+  }
+}
+```
+
+可与社区 `fancyboi999/goofish-cli` 的 `goofish` MCP 并存注册（`xy-chat-intel` 负责只读买手情报/SQLite SSOT/规则对账/告警证据；`goofish` 负责轻量卖家日常/IM）。
+
+### 方式 3: 使用 OpenCLI 插件管理器
 ```bash
 opencli plugin install ./opencli-plugin-goofish
 ```
 
-### 3. 浏览器环境推荐 (轻量专用 Profile)
-为避免第三方扩展（如 1Password、网页爬虫、AI 助手侧边栏）向页面注入 iframe 导致 Chrome CDP 调试被跨域安全策略拦截（`attach failed: Cannot access a chrome-extension:// URL`），推荐使用专门的纯净 Profile：
-- **主用 Profile**: 推荐专用的独立 Profile（例如 Chrome **Profile 38**，别名 `profile38`）。
-- **启动与登录**: 若该 Profile 未开启，执行：
-  ```bash
-  open -na "Google Chrome" --args --profile-directory="Profile 38" https://www.goofish.com
-  ```
-- 首次使用扫码登录闲鱼；若命令返回 `AUTH_REQUIRED`，依提示扫码完成续期即可。
+### 4. 浏览器环境与动态 Profile 探测
+自 `PR #2` 起，`xy-chat` 不再硬编码特定机器的 Chrome Profile 或扩展 `contextId`：
+- **自动探测**：默认从 `opencli daemon status` 选择 `default` 或任意已连接的浏览器扩展上下文。
+- **按需指定**：可通过环境变量显式绑定：
+  - `GOOFISH_PROFILE_CONTEXT` 或 `OPENCLI_PROFILE`：指定 OpenCLI 扩展 `contextId` 或别名。
+  - `GOOFISH_CHROME_PROFILE`：指定本地 Chrome Profile 目录名（仅在该目录实际存在时才会尝试拉起；未设置且本机存在 `Profile 38` 时保持兼容）。
+- 为避免第三方扩展注入 iframe 引发 CDP 边界冲突，建议在独立、精简的 Chrome Profile 中登录闲鱼。若命令返回 `AUTH_REQUIRED`（退出码 `77`），请在对应浏览器窗口手动扫码登录。
 
-### 4. 安全验证（滑块）
-
-导航后若出现阿里 NoCaptcha / Baxia 滑块，插件会通过 CDP 可信鼠标事件自动拖动，最多尝试 3 次；失败提示“验证失败，点击框体重试”时会先点击重置再重试。滑块位于跨域 `punish` iframe 内（闲鱼详情 MTOP 风控常见形态）时同样支持。一点即过/智能验证会尝试点击，刮刮乐会按比例拖动。
-
-正常尝试滑块时不会改变前后台状态。只有滑块尝试失败、且标签页报告 `hidden` 时，插件才会尝试 `Page.bringToFront`（回退到选中当前自动化标签页），必要时刷新页面；仍不可见时停止拖动，避免 CDP 输入卡死。更新扩展后需要重新加载 Browser Bridge 扩展使新的 CDP 权限生效。
-
-点选文字、旋转拼图、人脸与短信验证没有可靠的本地识别方案，3 次后仍返回 `SECURITY_BLOCK`，需在浏览器中手动完成。设置 `OPENCLI_SOLVE_CAPTCHA=0` 可关闭自动拖动。
+### 5. 安全验证与人工处理
+若闲鱼页面出现验证码、滑块、人脸或短信校验，本仓库返回 `SECURITY_BLOCK` 后请**在浏览器中手动完成验证**。本仓库不鼓励也不再维护/增强自动过验证码或风控绕过能力；如需合规自动化运营卖家业务，请切换至官方或授权 API 通道。
 
 ---
 
@@ -74,15 +101,15 @@ opencli plugin install ./opencli-plugin-goofish
 | `opencli xianyu whoami` | `[read]` | 检查当前登录的闲鱼账号身份与信用等级 | `-f table/json/yaml` |
 | `opencli xianyu personal` | `[read]` | 获取个人主页概览 (城市、粉丝、宝贝数、信用评级) | `-f table/yaml` |
 | `opencli xianyu account` | `[read]` | 查看账号基本信息、实人认证、支付宝实名与身份信息 | `-f table/yaml` |
-| `opencli xianyu orders` | `[read]` | 获取已买到的宝贝历史订单 (十余年翻页) | `[query] [--limit 50] [--status 全部] [--all]` |
+| `opencli xianyu orders` | `[read]` | 获取已买到的宝贝历史订单 (跨页翻页) | `[query] [--limit 50] [--status 全部] [--all]` |
 | `opencli xianyu favorites` | `[read]` | 查看收藏夹宝贝与降价监控 | `[query] [--tab 全部/降价宝贝/有效宝贝] [--limit 30]` |
 | `opencli xianyu published` | `[read]` | 获取个人发布在售与已卖出闲置列表 | `[query] [--limit 30] [--all]` |
-| `opencli xianyu edit` | `[write]` | 编辑与优化已发布宝贝 (标题/描述/标价/原价/成色，支持 --description_file 文件排版与 --screenshot 快照) | `<item_id> [--title 标题] [--description 描述] [--description_file 文件] [--price 售价] [--original_price 原价] [--diagnose] [--submit] [--screenshot 路径]` |
-| `opencli xianyu offline` | `[write]` | 下架闲鱼在售宝贝 (转为暂不售卖状态) | `<item_id> [--submit]` |
-| `opencli xianyu relist` | `[write]` | 重新上架已下架的闲置宝贝 | `<item_id> [--submit]` |
-| `opencli xianyu delete` | `[write]` | 永久删除已下架宝贝 (防误触保护，仅下架状态可删) | `<item_id> [--submit]` |
+| `opencli xianyu edit` | `[legacy-write]` | 遗留实验：编辑已发布宝贝（**非合规自动发货，主号请用官方 API**） | `<item_id> [--title] [--description_file] [--price] [--diagnose] [--submit]` |
+| `opencli xianyu offline` | `[legacy-write]` | 遗留实验：下架宝贝（**主号请用官方 API**） | `<item_id> [--submit]` |
+| `opencli xianyu relist` | `[legacy-write]` | 遗留实验：重新上架宝贝（**主号请用官方 API**） | `<item_id> [--submit]` |
+| `opencli xianyu delete` | `[legacy-write]` | 遗留实验：删除已下架宝贝（**主号请用官方 API**） | `<item_id> [--submit]` |
 | `opencli xianyu sold` | `[read]` | 获取闲鱼卖家已卖出的宝贝记录 (历史成交订单与价格) | `[query] [--limit 30] [--all]` |
-| `opencli xianyu search` | `[read]` | 全网高级搜索二手商品 (地区/排序/价格/标签/降价/排除词) | `<query> [--region 珠三角/广东] [--sort 综合/新发布/新降价/价格] [--min-price] [--max-price] [--exclude 关键词] [--tags] [--page-num 1]` |
+| `opencli xianyu search` | `[read]` | 全网高级搜索二手商品 (地区/排序/价格/标签/降价/排除词) | `<query> [--region] [--sort] [--min-price] [--max-price] [--exclude] [--tags] [--page-num 1]` |
 | `opencli xianyu suggest` | `[read]` | 获取闲鱼全网热搜词与搜索关键词联想补全 | `[query] [--limit 20]` |
 | `opencli xianyu detail` | `[read]` | 获取指定商品详情与卖家信誉档案 | `<item_id>` |
 | `opencli goofish checkout` | `[read]` | 读取验货宝下单预览的价格分项与合计（只读，不提交订单） | `<item_id> [-f table/json/yaml]` |
@@ -90,16 +117,19 @@ opencli plugin install ./opencli-plugin-goofish
 | `opencli xianyu recommend` | `[read]` | 提取商品页面「为你推荐」相似竞品、隐藏好价替代品与生态SKU | `<item_id/url> [--limit 20] [--filter all/same/gear/study]` |
 | `opencli xianyu inbox` | `[read]` | 获取私信联系人列表 (向下虚拟滚动加载) | `[query] [--limit 30] [--scrolls 6] [--unread-only]` |
 | `opencli xianyu messages` | `[read]` | 读取指定联系人聊天消息历史 (向上逆向滚动) | `<contact> [--limit 50] [--scrolls 5]` |
-| `opencli xianyu chat` | `[write]` | 向指定联系人发送或回复私信 | `<contact> <message> [--dry-run]` |
+| `opencli xianyu chat` | `[legacy-write]` | 遗留实验：发送私信（**非合规自动回复**） | `<contact> <message> [--dry-run]` |
 | `opencli xianyu reason` | `[read]` | 智能消费推断分析 (流水、高频卖家、待发货预警) | `[query] [--limit 50]` |
 | `opencli xianyu stats` | `[read]` | 个人资产、订单待办与消息看板 | `-f table/yaml` |
 | `opencli xianyu export` | `[read]` | 将订单或收藏导出为 Markdown、JSON 或 HTML 报表 | `[type orders/favorites] [--output path] [--file-type md/html/json]` |
 | `opencli xianyu candidates` | `[read]` | 候选池管理与离线全文检索 (按品类/价格/卖家状态筛选) | `[query] [--category <cat>] [--keyword <kw>] [--min-price N] [--max-price N] [--exclude-ghosted] [--limit 50]` |
 | `opencli xianyu reviews` | `[read]` | 卖家信誉与沟通记录评估 (活跃报价/已读不回/无货标注) | `[seller] [--status responsive/ghosted/unfit] [--sync] [--limit 50]` |
-| `opencli xianyu pick` | `[read/write]` | 通用多品类候选聚合、正向必选过滤、风险卖家剔除与最优解推荐 | `[target nexg2_nylon/ugreen_hub/sony_a7m4/baseus_picogo_67w/all] [--require 词1,词2] [--exclude 词1,词2] [--min-price N] [--max-price N] [--limit 20]` |
-| `opencli xianyu watch` | `[read/write]` | 实时/定时监听新上架宝贝与降价动态 (10大硬件原型配件过滤包括power_bank、低价地板拦截与推送式实时真理库同步) | `[query] [--category <cat>] [--require 词1,词2] [--price-floor N] [--min-price N] [--max-price N] [--interval 3600] [--iterations 1]` |
+| `opencli xianyu pick` | `[read]` | 通用多品类候选聚合、正向必选过滤、风险卖家剔除与最优解推荐 | `[target] [--require] [--exclude] [--min-price N] [--max-price N] [--limit 20]` |
+| `opencli xianyu watch` | `[read]` | 实时/定时监听新上架宝贝与降价动态 (配件过滤、低价地板拦截与真理库同步) | `[query] [--category <cat>] [--require] [--price-floor N] [--min-price N] [--max-price N] [--interval N] [--iterations 1]` |
 | `opencli xianyu explain` | `[read]` | 契约对账与规则可解释性诊断器 (4步流水线推演: 配件过滤/品类对齐/底价拦截/捡漏突刺) | `<target> [--price N] [--target-price N] [--price-floor N] [--category <cat>]` |
-| `xy-chat <cmd>` | `[all]` | 统一独立可执行命令行表面，与 OpenCLI 共享相同底层契约与 SSOT 数据库 | `xy-chat <doctor/whoami/personal/orders/favorites/search/detail/seller/candidates/reviews/pick/watch/explain/purge/sync/stats>` |
+| `xy-chat <cmd>` | `[cli]` | 统一独立命令行入口（**不再占用 `goofish` 名称**），共享契约与 SQLite SSOT | `doctor/whoami/orders/favorites/candidates/reviews/pick/watch/explain/ui/stats` |
+| `xy-chat-mcp` | `[mcp]` | 零依赖只读 stdio MCP Server（纯本地 SQLite SSOT 与规则对账，无写操作） | `xy_stats/xy_orders/xy_favorites/xy_candidates/xy_reviews/xy_pick/xy_explain/xy_tasks/xy_watch_evidence/xy_rules` |
+
+> **Web 中控台告警证据 API (2026-12-18 契约)**：`GET /api/tasks` 附带 `evidence` 摘要，`GET /api/tasks/:id/evidence?limit=500` 返回首末见时间、观测批次、单次快照标识与逐条时间线，`GET /api/history?task_id=` 支持按任务过滤，`GET /api/stats.stale_alerting_tasks` 统计过期告警任务；`POST /api/tasks/:id/scan`（「本地对账」）严格只读本地候选缓存，不联网、不写历史或计数。
 
 ---
 

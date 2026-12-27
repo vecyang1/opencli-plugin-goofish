@@ -1199,9 +1199,133 @@ export function queryPriceHistory({ keyword, category, task_id, is_below_target,
 /**
  * Aggregates price history statistics for a keyword or category.
  */
-export function getPriceHistorySummary({ keyword, category, target_price = 0 } = {}) {
-  const records = queryPriceHistory({ keyword, category, limit: 1000 });
+export function getPriceHistorySummary({ keyword, category, task_id, target_price = 0 } = {}) {
+  const records = queryPriceHistory({ keyword, category, task_id, limit: 1000 });
   return computePriceHistoryStats(records, target_price);
+}
+
+function toValidTimestampMs(iso) {
+  if (!iso) return null;
+  const ms = Date.parse(String(iso));
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function deriveItemUrl(itemUrl, itemId) {
+  const rawUrl = String(itemUrl || '').trim();
+  if (/^https?:\/\//i.test(rawUrl)) return rawUrl;
+  const id = String(itemId || '').trim();
+  if (/^\d{6,}$/.test(id)) return `https://www.goofish.com/item?id=${id}`;
+  return '';
+}
+
+/**
+ * Compute alert-evidence summary and observation timeline for a monitoring task.
+ * Read-only: never mutates SQLite state.
+ * A single scan batch (multiple rows in the same minute) is reported as a single
+ * snapshot with null span rather than fabricating ongoing duration.
+ */
+export function getTaskEvidence(taskOrId, { limit = 500, now = new Date() } = {}) {
+  const db = getDb();
+  const task = typeof taskOrId === 'string'
+    ? getMonitoringTask(taskOrId)
+    : (taskOrId && taskOrId.task_id ? taskOrId : null);
+  if (!task) return null;
+
+  const safeLimit = Math.max(1, Math.min(Number(limit) || 500, 1000));
+  const agg = db.prepare(`
+    SELECT
+      COUNT(*) AS history_count,
+      MIN(spotted_at) AS first_seen_at,
+      MAX(spotted_at) AS last_seen_at,
+      COUNT(DISTINCT substr(spotted_at, 1, 16)) AS observation_batches,
+      SUM(CASE WHEN is_below_target = 1 THEN 1 ELSE 0 END) AS low_count,
+      MIN(CASE WHEN is_below_target = 1 THEN spotted_at ELSE NULL END) AS first_low_seen_at,
+      MAX(CASE WHEN is_below_target = 1 THEN spotted_at ELSE NULL END) AS last_low_seen_at,
+      COUNT(DISTINCT CASE WHEN is_below_target = 1 THEN substr(spotted_at, 1, 16) ELSE NULL END) AS low_batches
+    FROM price_history
+    WHERE task_id = ?
+  `).get(String(task.task_id)) || {};
+
+  const records = db.prepare(`
+    SELECT * FROM price_history
+    WHERE task_id = ?
+    ORDER BY spotted_at DESC, id DESC
+    LIMIT ?
+  `).all(String(task.task_id), safeLimit);
+
+  const lowestRow = db.prepare(`
+    SELECT item_id, item_url, price, price_num, price_basis
+    FROM price_history
+    WHERE task_id = ? AND price_num > 0
+    ORDER BY CASE WHEN price_basis = 'listing' THEN 0 ELSE 1 END ASC, price_num ASC, spotted_at DESC
+    LIMIT 1
+  `).get(String(task.task_id)) || null;
+
+  const historyCount = Number(agg.history_count) || 0;
+  const lowCount = Number(agg.low_count) || 0;
+  const observationBatches = Number(agg.observation_batches) || 0;
+  const lowBatches = Number(agg.low_batches) || 0;
+
+  const firstSeenAt = agg.first_seen_at || null;
+  const lastSeenAt = agg.last_seen_at || null;
+  const firstLowSeenAt = agg.first_low_seen_at || null;
+  const lastLowSeenAt = agg.last_low_seen_at || null;
+
+  const firstSeenMs = toValidTimestampMs(firstSeenAt);
+  const lastSeenMs = toValidTimestampMs(lastSeenAt);
+  const firstLowMs = toValidTimestampMs(firstLowSeenAt);
+  const lastLowMs = toValidTimestampMs(lastLowSeenAt);
+
+  const monitoringSpanSeconds = (observationBatches > 1 && firstSeenMs !== null && lastSeenMs !== null)
+    ? Math.max(0, Math.round((lastSeenMs - firstSeenMs) / 1000))
+    : null;
+  const lowSpanSeconds = (lowBatches > 1 && firstLowMs !== null && lastLowMs !== null)
+    ? Math.max(0, Math.round((lastLowMs - firstLowMs) / 1000))
+    : null;
+
+  const nowMs = now instanceof Date ? now.getTime() : (toValidTimestampMs(now) ?? Date.now());
+  const refIso = lastSeenAt || task.last_checked_at || '';
+  const refMs = toValidTimestampMs(refIso);
+  const dataAgeSeconds = refMs !== null ? Math.max(0, Math.round((nowMs - refMs) / 1000)) : null;
+
+  const intervalSec = Math.max(0, Number(task.interval_sec) || 1800);
+  const staleAfterSeconds = Math.max(2 * intervalSec, 26 * 3600);
+  const freshness = dataAgeSeconds === null
+    ? 'never'
+    : (dataAgeSeconds > staleAfterSeconds ? 'stale' : 'fresh');
+
+  const sourceItemId = String(task.historical_low_item_id || lowestRow?.item_id || '').trim();
+  const sourceUrl = deriveItemUrl(task.historical_low_url || lowestRow?.item_url || '', sourceItemId);
+  const historyTruncated = historyCount > records.length;
+
+  const evidence = {
+    source_url: sourceUrl,
+    source_item_id: sourceItemId,
+    first_seen_at: firstSeenAt,
+    last_seen_at: lastSeenAt,
+    first_low_seen_at: firstLowSeenAt,
+    last_low_seen_at: lastLowSeenAt,
+    history_count: historyCount,
+    low_count: lowCount,
+    observation_batches: observationBatches,
+    low_batches: lowBatches,
+    monitoring_span_seconds: monitoringSpanSeconds,
+    low_span_seconds: lowSpanSeconds,
+    is_single_snapshot: historyCount > 0 && observationBatches <= 1,
+    data_age_seconds: dataAgeSeconds,
+    stale_after_seconds: staleAfterSeconds,
+    freshness,
+    history_truncated: historyTruncated,
+  };
+
+  return {
+    task,
+    evidence,
+    records,
+    history_count: historyCount,
+    returned_history: records.length,
+    history_truncated: historyTruncated,
+  };
 }
 
 /**
