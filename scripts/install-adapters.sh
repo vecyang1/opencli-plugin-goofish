@@ -13,9 +13,50 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="${GOOFISH_ADAPTER_SRC:-$ROOT/clis/goofish}"
 DEST_ROOT="${OPENCLI_CLIS_DIR:-$HOME/.opencli/clis}"
 ALIASES="${GOOFISH_SITE_ALIASES:-xianyu}"
-OPENCLI="${OPENCLI_BIN:-opencli}"
 
-for f in "$SRC"/*.js; do node --check "$f"; done
+resolve_bin() {
+  local name="$1"
+  local explicit="${2:-}"
+  if [ -n "$explicit" ] && [ -x "$explicit" ]; then
+    printf '%s\n' "$explicit"
+    return 0
+  fi
+  if command -v "$name" >/dev/null 2>&1; then
+    command -v "$name"
+    return 0
+  fi
+  for candidate in \
+    "$HOME/.local/share/fnm/aliases/default/bin/$name" \
+    "/opt/homebrew/bin/$name" \
+    "/usr/local/bin/$name" \
+    "$HOME/.local/bin/$name"; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  for candidate in $(ls -1d "$HOME/.local/share/fnm/node-versions"/*/installation/bin/"$name" 2>/dev/null | sort -Vr); do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+NODE_BIN="$(resolve_bin node "${NODE_BIN:-}" || true)"
+if [ -z "$NODE_BIN" ]; then
+  echo "FAIL: node not found in PATH, fnm, Homebrew, or /usr/local/bin" >&2
+  exit 127
+fi
+OPENCLI="$(resolve_bin opencli "${OPENCLI_BIN:-}" || true)"
+if [ -z "$OPENCLI" ]; then
+  echo "FAIL: opencli not found in PATH, fnm, Homebrew, or /usr/local/bin" >&2
+  exit 127
+fi
+export PATH="$(dirname "$OPENCLI"):$(dirname "$NODE_BIN"):$PATH"
+
+for f in "$SRC"/*.js; do "$NODE_BIN" --check "$f"; done
 
 install_site() {
   local site="$1" dest="$DEST_ROOT/$1" n=0

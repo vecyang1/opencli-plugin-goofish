@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { execSync, spawnSync } from 'child_process';
+import { execFileSync, execSync, spawnSync } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { 
@@ -22,6 +22,8 @@ import {
   extractOpenCliRows,
   findConnectedProfile,
   resolveChromeProfileDir,
+  resolveOpenCliBin,
+  buildChildEnv,
 } from '../src/bridge.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -31,13 +33,19 @@ const args = process.argv.slice(2);
 const command = args[0] || 'help';
 const subArgs = args.slice(1);
 
-const defaultBrowserEnv = {
+const openCliBin = resolveOpenCliBin();
+const defaultBrowserEnv = buildChildEnv({
   ...process.env,
   OPENCLI_BROWSER_COMMAND_TIMEOUT: process.env.OPENCLI_BROWSER_COMMAND_TIMEOUT || '120',
-};
+}, [openCliBin, process.execPath]);
 
 function getConnectedBridgeStatus() {
-  const raw = execSync('opencli daemon status', { stdio: 'pipe', encoding: 'utf-8', timeout: 8000 });
+  const raw = execFileSync(openCliBin, ['daemon', 'status'], {
+    stdio: 'pipe',
+    encoding: 'utf-8',
+    env: defaultBrowserEnv,
+    timeout: 8000,
+  });
   return findConnectedProfile(raw);
 }
 
@@ -74,7 +82,7 @@ function ensureBridgeConnected() {
 
 function runOpenCli(siteCmd, extraArgs = []) {
   const fullCmd = ['xianyu', siteCmd, ...extraArgs];
-  const res = spawnSync('opencli', fullCmd, { 
+  const res = spawnSync(openCliBin, fullCmd, { 
     stdio: 'pipe', 
     encoding: 'utf-8',
     env: defaultBrowserEnv,
@@ -88,7 +96,7 @@ function runOpenCli(siteCmd, extraArgs = []) {
 }
 
 function spawnOpenCli(openCliArgs, opts = {}) {
-  return spawnSync('opencli', openCliArgs, {
+  return spawnSync(openCliBin, openCliArgs, {
     stdio: 'inherit',
     env: defaultBrowserEnv,
     timeout: 150000,
@@ -681,10 +689,10 @@ async function main() {
     case 'help':
     default: {
       console.log(`
-闲鱼生产级全量自动化命令行套件 (xy-chat / opencli xianyu)
+闲鱼买手情报、SQLite SSOT 与证据链监控套件 (xy-chat / xy-chat-mcp / opencli xianyu)
 
 使用方式:
-  xy-chat doctor                     诊断环境与浏览器登录态
+  xy-chat doctor                     诊断环境与浏览器登录态 (动态 Profile 探测)
   xy-chat whoami                     查看当前登录闲鱼身份与信用
   xy-chat personal                   查看个人主页完整概览
   xy-chat account                    查看实名与实人认证状态
@@ -692,7 +700,7 @@ async function main() {
   xy-chat favorites [query] [--live] 查询收藏夹 (本地优先 / --live 线上刷新)
   xy-chat inbox [query]              查看私信会话列表与未读数
   xy-chat messages <联系人>          查看指定卖家的聊天历史
-  xy-chat chat <联系人> <消息>       发送私信 (--dry-run 空跑安全测试)
+  xy-chat chat <联系人> <消息>       [legacy-write · 非合规自动发货] 发送私信 (--dry-run 空跑测试)
   xy-chat search <关键词>            全网多维度二手搜索
   xy-chat detail <商品ID>            查看商品详情与卖家信用档案
   xy-chat sku <商品ID>               深度解析商品多规格/选项 (SKU 列表、各选项价格与库存)
@@ -705,11 +713,16 @@ async function main() {
   xy-chat track [query] [options]    低价监控任务队列管理 (添加/查询/暂停/恢复/删除, 支持 --target-price, --price-floor)
   xy-chat history [query] [options]  历史价格走势、底价分析、中位数与捡漏突刺查询 (支持 --spikes-only, --target-price)
   xy-chat explain <标题/商品ID> [options] 契约可解释性诊断与底价对账 (支持 --price, --category, --exclude, --require)
-  xy-chat ui [--port 3838]           启动人机协同 Web 管理中控台 (含规则诊断器与实时看板)
+  xy-chat ui [--port 3838]           启动人机协同 Web 管理中控台 (含证据链抽屉、只读本地对账与规则诊断器)
   xy-chat notion-sync                触发与 Notion 数据库双向对账同步
   xy-chat purge                      清理本地 SQLite SSOT 中的配件、噪音及异常低价无效记录
   xy-chat sync                       全量同步线上资产至本地 SQLite SSOT
   xy-chat stats                      查看本地离线库统计数据
+  xy-chat-mcp                        启动只读 stdio MCP Server (纯本地 SQLite SSOT 与规则对账)
+
+合规与双栈定位:
+  - 2026-10-07 平台规则边界: 浏览器 RPA 写入不可作为合规自动发货/无人值守回复；商用卖家写操作请走官方/授权通道 (闲管家 open.goofish.pro / 阿奇索 / 官方 ISV)。
+  - 双栈共存: 本包仅注册 xy-chat 与 xy-chat-mcp，不占用 goofish 命令名，可与社区 fancyboi999/goofish-cli (goofish + MCP) 并行安装。
       `);
       process.exit(0);
     }

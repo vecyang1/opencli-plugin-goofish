@@ -40,10 +40,47 @@ function formatPrice(val) {
   return `¥${num.toFixed(2)}`;
 }
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeHttpUrl(url) {
+  const raw = String(url ?? '').trim();
+  return /^https?:\/\//i.test(raw) ? raw : '';
+}
+
 function formatDate(isoStr) {
   if (!isoStr) return '待首次扫描';
   const d = new Date(isoStr);
-  return d.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  if (Number.isNaN(d.getTime())) return String(isoStr);
+  return d.toLocaleString('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+function formatDuration(seconds) {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '未知';
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} 秒`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} 分钟`;
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  if (h < 48) return remM > 0 ? `${h} 小时 ${remM} 分钟` : `${h} 小时`;
+  const d = Math.floor(h / 24);
+  const remH = h % 24;
+  return remH > 0 ? `${d} 天 ${remH} 小时` : `${d} 天`;
 }
 
 // 1. Tab Navigation
@@ -126,6 +163,13 @@ async function loadStats() {
     document.getElementById('statTotalTasks').textContent = json.stats.total_tasks || 0;
     document.getElementById('statActiveTasks').textContent = json.stats.active_tasks || 0;
     document.getElementById('statAlertingTasks').textContent = json.stats.alerting_tasks || 0;
+    const staleAlerting = Number(json.stats.stale_alerting_tasks) || 0;
+    const alertingDesc = document.getElementById('statAlertingDesc');
+    if (alertingDesc) {
+      alertingDesc.textContent = staleAlerting > 0
+        ? `发现低价突刺（其中 ${staleAlerting} 个数据已过期）`
+        : '发现低价突刺';
+    }
     document.getElementById('statTotalSpotted').textContent = json.stats.total_spotted || 0;
 
     document.getElementById('badgeQueueCount').textContent = json.stats.total_tasks || 0;
@@ -162,20 +206,39 @@ async function loadTasks(showLoading = true) {
     }
 
     tbody.innerHTML = json.tasks.map(t => {
+      const ev = t.evidence || {};
+      const isStale = ev.freshness === 'stale';
       let statusBadge = '<span class="badge badge-green">🟢 监控中</span>';
       if (t.status === 'paused') statusBadge = '<span class="badge badge-gray">⚪ 已暂停</span>';
-      if (t.status === 'alerting') statusBadge = '<span class="badge badge-red">🚨 发现低价</span>';
+      if (t.status === 'alerting') {
+        statusBadge = isStale
+          ? '<span class="badge badge-amber">🕰️ 历史低价快照</span>'
+          : '<span class="badge badge-red">🚨 发现低价</span>';
+      }
 
       const toggleAction = t.status === 'paused' ? 'resume' : 'pause';
       const toggleLabel = t.status === 'paused' ? '恢复' : '暂停';
       const toggleClass = t.status === 'paused' ? 'btn-primary' : 'btn-secondary';
+      const sourceUrl = safeHttpUrl(ev.source_url || t.historical_low_url);
+      const freshnessBadge = ev.freshness === 'stale'
+        ? `<span class="badge badge-amber">数据已过期 · ${escapeHtml(formatDuration(ev.data_age_seconds))}前</span>`
+        : (ev.freshness === 'fresh'
+          ? '<span class="badge badge-green">数据新鲜</span>'
+          : '<span class="badge badge-gray">待首次扫描</span>');
+      const batchSummary = ev.is_single_snapshot
+        ? `单次快照（${ev.history_count || 0} 条 / 1 批，持续时长未知）`
+        : (ev.history_count > 0
+          ? `${ev.history_count} 条 / ${ev.observation_batches} 批 · 跨度 ${formatDuration(ev.monitoring_span_seconds)}`
+          : '暂无历史快照');
+      const taskIdAttr = escapeHtml(t.task_id);
 
       return `
-        <tr data-task-id="${t.task_id}">
+        <tr data-task-id="${taskIdAttr}">
           <td>${statusBadge}</td>
           <td>
-            <div style="font-weight: 600; color: #fff;">${t.keyword}</div>
-            <div style="font-size: 11px; color: var(--text-muted);">${t.category || 'other'} · ${t.notes || '无备注'}</div>
+            <div style="font-weight: 600; color: #fff;">${escapeHtml(t.keyword)}</div>
+            <div style="font-size: 11px; color: var(--text-muted);">${escapeHtml(t.category || 'other')} · ${escapeHtml(t.notes || '无备注')}</div>
+            ${sourceUrl ? `<div style="margin-top: 4px; font-size: 11px;"><a href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer" class="feed-title-link" style="color: var(--accent-cyan);">原商品链接 ↗</a></div>` : ''}
           </td>
           <td style="font-weight: 700; color: var(--accent-rose);">${formatPrice(t.target_price)}</td>
           <td style="color: var(--text-muted);">${formatPrice(t.price_floor)}</td>
@@ -187,16 +250,24 @@ async function loadTasks(showLoading = true) {
               ? `<span class="badge badge-red">🔥 ${t.below_target_count} 次</span>` 
               : '<span style="color: var(--text-muted);">0 次</span>'}
           </td>
-          <td style="font-size: 12px; color: var(--text-muted);">${formatDate(t.last_checked_at)}</td>
+          <td style="font-size: 12px; color: var(--text-muted); min-width: 190px;">
+            <div>${freshnessBadge}</div>
+            <div style="margin-top: 4px;">最近: ${escapeHtml(formatDate(ev.last_seen_at || t.last_checked_at))}</div>
+            <div style="font-size: 11px;">${escapeHtml(batchSummary)}</div>
+          </td>
           <td style="text-align: right; white-space: nowrap;">
-            <button class="btn btn-sm ${toggleClass}" onclick="toggleTaskStatus('${t.task_id}', '${toggleAction}')">${toggleLabel}</button>
-            <button class="btn btn-sm btn-secondary" onclick="scanTaskNow('${t.task_id}')">立即扫描</button>
-            <button class="btn btn-sm btn-secondary" onclick="openEditTaskModal('${t.task_id}')">编辑</button>
-            <button class="btn btn-sm btn-danger" onclick="deleteTask('${t.task_id}')">删除</button>
+            <button class="btn btn-sm btn-secondary" data-evidence-task="${taskIdAttr}">查看证据</button>
+            <button class="btn btn-sm ${toggleClass}" onclick="toggleTaskStatus('${taskIdAttr}', '${toggleAction}')">${toggleLabel}</button>
+            <button class="btn btn-sm btn-secondary" onclick="scanTaskNow('${taskIdAttr}')" title="仅只读对账本地 SQLite 候选缓存，不联网、不改历史计数">本地对账</button>
+            <button class="btn btn-sm btn-secondary" onclick="openEditTaskModal('${taskIdAttr}')">编辑</button>
+            <button class="btn btn-sm btn-danger" onclick="deleteTask('${taskIdAttr}')">删除</button>
           </td>
         </tr>
       `;
     }).join('');
+    tbody.querySelectorAll('[data-evidence-task]').forEach((btn) => {
+      btn.addEventListener('click', () => openEvidenceDrawer(btn.getAttribute('data-evidence-task')));
+    });
   } catch (err) {
     showToast(`加载任务失败: ${err.message}`, 'error');
   }
@@ -223,20 +294,128 @@ window.toggleTaskStatus = async (taskId, action) => {
 
 window.scanTaskNow = async (taskId) => {
   try {
-    showToast('正在执行即时比价扫描与历史底价对账...', 'info');
+    showToast('正在执行只读本地缓存对账（不联网、不改写历史）...', 'info');
     const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/scan`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
     });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
-    showToast(`扫描完成！检查了 ${json.scan_summary.candidates_checked} 个候选，发现 ${json.scan_summary.new_alerts} 个低价提醒`, 'success');
-    loadTasks(false);
-    loadStats();
+    const s = json.scan_summary || {};
+    showToast(`本地对账完成（只读）：检查 ${s.candidates_checked || 0} 条缓存，合规候选 ${s.qualified_candidates || 0} 条，低于目标价 ${s.matched_below_target || 0} 条`, 'success');
   } catch (err) {
-    showToast(`扫描失败: ${err.message}`, 'error');
+    showToast(`本地对账失败: ${err.message}`, 'error');
   }
 };
+
+async function openEvidenceDrawer(taskId) {
+  const overlay = document.getElementById('evidenceDrawerOverlay');
+  const titleEl = document.getElementById('evidenceDrawerTitle');
+  const bodyEl = document.getElementById('evidenceDrawerBody');
+  if (!overlay || !bodyEl) return;
+
+  overlay.classList.add('open');
+  overlay.setAttribute('aria-hidden', 'false');
+  titleEl.textContent = '正在加载告警证据...';
+  bodyEl.innerHTML = '<div style="color: var(--text-muted); font-size: 13px;">正在从 SQLite SSOT 读取观测历史...</div>';
+
+  try {
+    const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/evidence?limit=500`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error || '加载证据失败');
+
+    const task = json.task || {};
+    const ev = json.evidence || {};
+    const records = Array.isArray(json.records) ? json.records : [];
+    const lowRecords = records.filter(r => Number(r.is_below_target) === 1);
+    const sourceUrl = safeHttpUrl(ev.source_url);
+
+    titleEl.textContent = `证据抽屉 · ${task.keyword || taskId}`;
+
+    const freshnessLabel = ev.freshness === 'stale'
+      ? `⚠️ 数据已过期（已 ${formatDuration(ev.data_age_seconds)} 未更新，阈值 ${formatDuration(ev.stale_after_seconds)}）`
+      : (ev.freshness === 'fresh'
+        ? `✅ 数据新鲜（${formatDuration(ev.data_age_seconds)} 前观测）`
+        : '⚪ 暂无扫描记录');
+
+    const spanLabel = ev.is_single_snapshot
+      ? '单次快照（仅 1 个批次，持续时长未知，不能证明当前仍有低价）'
+      : (ev.monitoring_span_seconds !== null ? formatDuration(ev.monitoring_span_seconds) : '未知');
+    const lowSpanLabel = ev.low_batches > 1 && ev.low_span_seconds !== null
+      ? formatDuration(ev.low_span_seconds)
+      : (ev.low_count > 0 ? '单批观测（持续时长未知）' : '无');
+
+    bodyEl.innerHTML = `
+      <div class="evidence-summary-box ${ev.freshness === 'stale' ? 'is-stale' : ''}">
+        <div style="font-weight: 700; color: #fff; margin-bottom: 6px;">${escapeHtml(freshnessLabel)}</div>
+        <div class="evidence-kv-grid">
+          <div><span class="evidence-k">原商品链接</span><span class="evidence-v">${sourceUrl ? `<a href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer" class="feed-title-link" style="color: var(--accent-cyan);">${escapeHtml(sourceUrl)} ↗</a>` : '暂无可用链接'}</span></div>
+          <div><span class="evidence-k">首次观测</span><span class="evidence-v">${escapeHtml(ev.first_seen_at ? formatDate(ev.first_seen_at) : '-')}</span></div>
+          <div><span class="evidence-k">最近观测</span><span class="evidence-v">${escapeHtml(ev.last_seen_at ? formatDate(ev.last_seen_at) : '-')}</span></div>
+          <div><span class="evidence-k">观测批次 / 条数</span><span class="evidence-v">${ev.observation_batches || 0} 批 / ${ev.history_count || 0} 条${json.history_truncated ? '（已截断展示）' : ''}</span></div>
+          <div><span class="evidence-k">观测跨度</span><span class="evidence-v">${escapeHtml(spanLabel)}</span></div>
+          <div><span class="evidence-k">低价首见 / 末见</span><span class="evidence-v">${escapeHtml(ev.first_low_seen_at ? formatDate(ev.first_low_seen_at) : '-')} / ${escapeHtml(ev.last_low_seen_at ? formatDate(ev.last_low_seen_at) : '-')}</span></div>
+          <div><span class="evidence-k">低价持续跨度</span><span class="evidence-v">${escapeHtml(lowSpanLabel)}</span></div>
+        </div>
+      </div>
+
+      <h4 class="evidence-section-title">低于目标价记录（${lowRecords.length} / 总计 ${ev.low_count || 0}）</h4>
+      ${lowRecords.length === 0
+        ? '<div style="font-size: 12px; color: var(--text-muted); margin-bottom: 16px;">当前返回批次中没有低于目标价的记录。</div>'
+        : `<div class="table-responsive" style="margin-bottom: 16px;">
+            <table>
+              <thead><tr><th>观测时间</th><th>价格 / 口径</th><th>标题</th><th>链接</th></tr></thead>
+              <tbody>
+                ${lowRecords.map(r => {
+                  const u = safeHttpUrl(r.item_url);
+                  return `<tr>
+                    <td style="font-size: 12px; white-space: nowrap;">${escapeHtml(formatDate(r.spotted_at))}</td>
+                    <td style="font-weight: 700; color: var(--accent-rose); white-space: nowrap;">${escapeHtml(r.price)} <span class="badge badge-gray">${escapeHtml(r.price_basis || 'legacy')}</span></td>
+                    <td style="font-size: 12px;">${escapeHtml(r.title)}</td>
+                    <td>${u ? `<a href="${escapeHtml(u)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary">查看 ↗</a>` : '-'}</td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>`}
+
+      <h4 class="evidence-section-title">逐条观测时间线（${records.length} 条）</h4>
+      ${records.length === 0
+        ? '<div style="font-size: 12px; color: var(--text-muted);">暂无历史观测记录。</div>'
+        : `<div class="table-responsive">
+            <table>
+              <thead><tr><th>时间</th><th>价格</th><th>口径</th><th>卖家</th><th>标题</th></tr></thead>
+              <tbody>
+                ${records.map(r => `<tr>
+                  <td style="font-size: 12px; white-space: nowrap; color: var(--text-muted);">${escapeHtml(formatDate(r.spotted_at))}</td>
+                  <td style="font-weight: 600; white-space: nowrap; color: ${Number(r.is_below_target) === 1 ? 'var(--accent-rose)' : '#fff'};">${escapeHtml(r.price)}</td>
+                  <td><span class="badge badge-gray">${escapeHtml(r.price_basis || 'legacy')}</span></td>
+                  <td style="font-size: 12px;">${escapeHtml(r.seller || '-')}</td>
+                  <td style="font-size: 12px;">${escapeHtml(r.title || '-')}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>`}
+    `;
+  } catch (err) {
+    titleEl.textContent = '加载证据失败';
+    bodyEl.innerHTML = `<div style="color: var(--accent-rose); font-size: 13px;">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function initEvidenceDrawer() {
+  const overlay = document.getElementById('evidenceDrawerOverlay');
+  const closeBtn = document.getElementById('btnEvidenceClose');
+  if (!overlay) return;
+  const close = () => {
+    overlay.classList.remove('open');
+    overlay.setAttribute('aria-hidden', 'true');
+  };
+  if (closeBtn) closeBtn.addEventListener('click', close);
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) close();
+  });
+}
 
 window.deleteTask = async (taskId) => {
   if (!confirm('确定要删除该监控任务吗？删除后将停止对其价格追踪。')) return;
@@ -663,6 +842,7 @@ function initNotionSync() {
 document.addEventListener('DOMContentLoaded', () => {
   initTabs();
   initModals();
+  initEvidenceDrawer();
   initDiagnostic();
   initNotionSync();
   initSSE();

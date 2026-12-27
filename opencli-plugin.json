@@ -1,6 +1,6 @@
 {
   "name": "goofish",
-  "version": "1.9.4",
-  "description": "Production-grade Goofish (闲鱼) buyer order history, favorites, IM private messaging, profile, advanced search, fulfillment stats, and reasoning suite for OpenCLI",
+  "version": "1.10.0",
+  "description": "Goofish (闲鱼) read-only buyer intelligence, SQLite SSOT, rule explainability, evidence-backed price monitoring, read-only MCP server, and OpenCLI plugin",
   "opencli": ">=1.8.6"
 }

@@ -8,6 +8,9 @@ import {
   extractOpenCliRows,
   findConnectedProfile,
   resolveChromeProfileDir,
+  resolveExecutable,
+  resolveOpenCliBin,
+  buildChildEnv,
 } from '../src/bridge.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -94,8 +97,48 @@ test('resolveChromeProfileDir never returns a missing Chrome profile directory',
   );
 });
 
+test('resolveExecutable and resolveOpenCliBin find fnm binaries outside PATH', () => {
+  const fnmBin = '/mock-home/.local/share/fnm/aliases/default/bin/opencli';
+  assert.equal(
+    resolveOpenCliBin({
+      env: { PATH: '/usr/bin:/bin', HOME: '/mock-home' },
+      homeDir: '/mock-home',
+      readdir: () => [],
+      isExecutable: (p) => p === fnmBin,
+    }),
+    fnmBin
+  );
+
+  const versioned = '/mock-home/.local/share/fnm/node-versions/v24.16.0/installation/bin/node';
+  assert.equal(
+    resolveExecutable('node', {
+      env: { PATH: '/usr/bin:/bin', HOME: '/mock-home' },
+      homeDir: '/mock-home',
+      readdir: () => ['v22.10.0', 'v24.16.0'],
+      isExecutable: (p) => p === versioned,
+    }),
+    versioned
+  );
+});
+
+test('buildChildEnv prepends unique binary directories to PATH', () => {
+  const env = buildChildEnv(
+    { PATH: '/usr/bin:/bin', FOO: 'bar' },
+    ['/opt/fnm/bin/opencli', '/opt/fnm/bin/node', '/usr/bin/env']
+  );
+  assert.equal(env.PATH, '/opt/fnm/bin:/usr/bin:/bin');
+  assert.equal(env.FOO, 'bar');
+});
+
 test('opencli-plugin.json version matches package.json version', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8'));
   const plugin = JSON.parse(fs.readFileSync(path.join(ROOT, 'opencli-plugin.json'), 'utf-8'));
   assert.equal(plugin.version, pkg.version);
+});
+
+test('package.json bin does not claim goofish (avoids PyPI collision)', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8'));
+  assert.equal(pkg.bin?.['xy-chat'], 'bin/xy-chat.js');
+  assert.equal(pkg.bin?.['xy-chat-mcp'], 'bin/xy-chat-mcp.js');
+  assert.equal('goofish' in (pkg.bin || {}), false);
 });

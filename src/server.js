@@ -26,7 +26,7 @@ import {
   queryCandidates,
   queryPriceHistory,
   getPriceHistorySummary,
-  recordPriceHistory,
+  getTaskEvidence,
   dbEmitter
 } from '../clis/goofish/_db.js';
 
@@ -145,6 +145,11 @@ export function createDashboardServer(options = {}) {
         const activeTasks = tasks.filter(t => t.status === 'active').length;
         const pausedTasks = tasks.filter(t => t.status === 'paused').length;
         const alertingTasks = tasks.filter(t => t.status === 'alerting').length;
+        const staleAlertingTasks = tasks.filter(t => {
+          if (t.status !== 'alerting') return false;
+          const ev = getTaskEvidence(t, { limit: 1 });
+          return ev?.evidence?.freshness === 'stale';
+        }).length;
         const totalSpotted = tasks.reduce((sum, t) => sum + (t.total_spotted_count || 0), 0);
         const totalBelowTarget = tasks.reduce((sum, t) => sum + (t.below_target_count || 0), 0);
 
@@ -156,6 +161,7 @@ export function createDashboardServer(options = {}) {
             active_tasks: activeTasks,
             paused_tasks: pausedTasks,
             alerting_tasks: alertingTasks,
+            stale_alerting_tasks: staleAlertingTasks,
             total_spotted: totalSpotted,
             total_below_target: totalBelowTarget,
             server_time: new Date().toISOString(),
@@ -169,7 +175,10 @@ export function createDashboardServer(options = {}) {
           const status = reqUrl.searchParams.get('status') || null;
           const keyword = reqUrl.searchParams.get('keyword') || null;
           const category = reqUrl.searchParams.get('category') || null;
-          const tasks = queryMonitoringTasks({ status, keyword, category });
+          const tasks = queryMonitoringTasks({ status, keyword, category }).map((task) => {
+            const ev = getTaskEvidence(task, { limit: 1 });
+            return { ...task, evidence: ev?.evidence || null };
+          });
           return sendJson(res, 200, { success: true, count: tasks.length, tasks });
         }
 
@@ -205,69 +214,97 @@ export function createDashboardServer(options = {}) {
         }
       }
 
-      // 4. REST API: Single Task Actions (Update, Delete, Trigger Scan)
+      // 4. REST API: Single Task Actions (Evidence, Read-only Local Reconcile, Update, Delete)
       const taskMatch = pathname.match(/^\/api\/tasks\/([^/]+)(?:\/([^/]+))?$/);
       if (taskMatch) {
         const taskId = decodeURIComponent(taskMatch[1]);
         const subAction = taskMatch[2];
 
-        // Trigger manual scan
+        // Read-only alert evidence and observation timeline
+        if (subAction === 'evidence' && method === 'GET') {
+          const limit = Math.max(1, Math.min(Number(reqUrl.searchParams.get('limit')) || 500, 1000));
+          const result = getTaskEvidence(taskId, { limit });
+          if (!result) return sendJson(res, 404, { success: false, error: '任务不存在' });
+          return sendJson(res, 200, {
+            success: true,
+            task: result.task,
+            evidence: result.evidence,
+            records: result.records,
+            history_count: result.history_count,
+            returned_history: result.returned_history,
+            history_truncated: result.history_truncated,
+          });
+        }
+
+        // Read-only local SQLite cache reconcile (never hits Goofish, never mutates history/counts/last_checked_at)
         if (subAction === 'scan' && method === 'POST') {
           const task = getMonitoringTask(taskId);
           if (!task) return sendJson(res, 404, { success: false, error: '任务不存在' });
 
-          // Run scan simulation / local matching check
-          const candidates = queryCandidates({ category: task.category, keyword: task.keyword, limit: 10 });
-          const nowStr = new Date().toISOString();
-          
-          let currentLow = task.current_low_price || 0;
-          let historicalLow = task.historical_low_price || 0;
-          let spottedCount = task.total_spotted_count || 0;
-          let belowCount = task.below_target_count || 0;
-          let newAlerts = 0;
+          const candidates = queryCandidates({ category: task.category, keyword: task.keyword, limit: 50 });
+          const customExclude = task.exclude_keywords
+            ? String(task.exclude_keywords).split(/[,，]/).map(s => s.trim()).filter(Boolean)
+            : [];
+          const customRequire = task.require_keywords
+            ? String(task.require_keywords).split(/[,，]/).map(s => s.trim()).filter(Boolean)
+            : [];
 
-          if (candidates.length > 0) {
-            for (const c of candidates) {
-              spottedCount++;
-              if (currentLow === 0 || c.price_num < currentLow) {
-                currentLow = c.price_num;
-              }
-              if (historicalLow === 0 || c.price_num < historicalLow) {
-                historicalLow = c.price_num;
-              }
-              if (task.target_price > 0 && c.price_num <= task.target_price) {
-                belowCount++;
-                newAlerts++;
-              }
-            }
+          let qualifiedCount = 0;
+          let matchedBelowTarget = 0;
+          let lowestCached = null;
+          const matches = [];
 
-            // Record into price history
-            recordPriceHistory(candidates, {
-              task_id: task.task_id,
-              keyword: task.keyword,
-              category: task.category,
-              target_price: task.target_price,
+          for (const c of candidates) {
+            const ev = explainCandidateEvaluation({
+              title: c.title,
+              price: c.price_num || c.price,
+              description: c.defect_notes || '',
+              category: task.category || c.category,
+              customExclude,
+              customRequire,
+              targetPrice: task.target_price,
+              priceFloor: task.price_floor,
             });
+            if (ev.verdict === 'REJECT_ACCESSORY' || ev.verdict === 'REJECT_PRICE_FLOOR') continue;
+            qualifiedCount++;
+            const priceNum = Number(c.price_num) || 0;
+            if (priceNum > 0 && (lowestCached === null || priceNum < lowestCached)) {
+              lowestCached = priceNum;
+            }
+            if (ev.verdict === 'TRIGGER_ALERT') {
+              matchedBelowTarget++;
+              matches.push({
+                item_id: c.item_id,
+                title: c.title,
+                price: c.price,
+                price_num: priceNum,
+                item_url: c.item_url,
+                seller: c.seller,
+                verdict: ev.verdict,
+              });
+            }
           }
 
-          const updated = updateMonitoringTask(taskId, {
-            current_low_price: currentLow,
-            historical_low_price: historicalLow,
-            total_spotted_count: spottedCount,
-            below_target_count: belowCount,
-            last_checked_at: nowStr,
-            status: newAlerts > 0 ? 'alerting' : task.status,
-          });
-
+          const taskEvidence = getTaskEvidence(task, { limit: 1 });
           return sendJson(res, 200, {
             success: true,
-            task: updated,
+            mode: 'local_cache_only',
+            remote_scan: false,
+            persisted: false,
+            task: { ...task, evidence: taskEvidence?.evidence || null },
             scan_summary: {
+              mode: 'local_cache_only',
+              remote_scan: false,
+              persisted: false,
               candidates_checked: candidates.length,
-              new_alerts: newAlerts,
-              lowest_spotted: currentLow,
-              scanned_at: nowStr,
-            }
+              qualified_candidates: qualifiedCount,
+              matched_below_target: matchedBelowTarget,
+              new_alerts: matchedBelowTarget,
+              lowest_cached: lowestCached,
+              lowest_spotted: lowestCached ?? (task.current_low_price || 0),
+              checked_at: new Date().toISOString(),
+              matches,
+            },
           });
         }
 
@@ -300,6 +337,7 @@ export function createDashboardServer(options = {}) {
 
       // 6. REST API: Price History & Summary Stats
       if (pathname === '/api/history' && method === 'GET') {
+        const taskId = reqUrl.searchParams.get('task_id') || '';
         const keyword = reqUrl.searchParams.get('keyword') || '';
         const category = reqUrl.searchParams.get('category') || '';
         const targetPrice = parseFloat(reqUrl.searchParams.get('target_price')) || 0;
@@ -307,6 +345,7 @@ export function createDashboardServer(options = {}) {
         const limit = Math.min(Number(reqUrl.searchParams.get('limit')) || 50, 200);
 
         const records = queryPriceHistory({
+          task_id: taskId || null,
           keyword: keyword || null,
           category: category || null,
           is_below_target: spikesOnly ? true : null,
@@ -314,6 +353,7 @@ export function createDashboardServer(options = {}) {
         });
 
         const summary = getPriceHistorySummary({
+          task_id: taskId || null,
           keyword,
           category,
           target_price: targetPrice,

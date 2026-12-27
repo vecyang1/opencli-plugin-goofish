@@ -9,7 +9,13 @@ const testDbPath = path.join(tmpDir, 'test_dashboard.db');
 process.env.GOOFISH_DB = testDbPath;
 
 import { createDashboardServer } from '../src/server.js';
-import { getMonitoringTask, deleteMonitoringTask } from '../clis/goofish/_db.js';
+import {
+  getMonitoringTask,
+  deleteMonitoringTask,
+  saveMonitoringTask,
+  recordPriceHistory,
+  queryPriceHistory,
+} from '../clis/goofish/_db.js';
 
 test('Web Operations Dashboard Server & REST API Test Suite', async (t) => {
   const dashboard = createDashboardServer();
@@ -114,7 +120,9 @@ test('Web Operations Dashboard Server & REST API Test Suite', async (t) => {
     assert.equal(check.status, 'paused');
   });
 
-  await t.test('6. REST API: POST /api/tasks/:id/scan triggers scan check', async () => {
+  await t.test('6. REST API: POST /api/tasks/:id/scan is read-only local cache reconcile', async () => {
+    const beforeTask = getMonitoringTask(createdTaskId);
+    const beforeHistory = queryPriceHistory({ task_id: createdTaskId, limit: 100 });
     const res = await fetch(`${baseUrl}/api/tasks/${encodeURIComponent(createdTaskId)}/scan`, {
       method: 'POST',
     });
@@ -122,8 +130,68 @@ test('Web Operations Dashboard Server & REST API Test Suite', async (t) => {
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(data.success, true);
+    assert.equal(data.mode, 'local_cache_only');
+    assert.equal(data.remote_scan, false);
+    assert.equal(data.persisted, false);
     assert.ok(data.scan_summary);
-    assert.ok(data.task.last_checked_at);
+
+    const afterTask = getMonitoringTask(createdTaskId);
+    const afterHistory = queryPriceHistory({ task_id: createdTaskId, limit: 100 });
+    assert.equal(afterTask.last_checked_at, beforeTask.last_checked_at);
+    assert.equal(afterTask.total_spotted_count, beforeTask.total_spotted_count);
+    assert.equal(afterTask.below_target_count, beforeTask.below_target_count);
+    assert.equal(afterHistory.length, beforeHistory.length);
+  });
+
+  await t.test('6b. REST API: evidence endpoint, single snapshot vs multi-batch span, and stale_alerting_tasks', async () => {
+    const staleTask = saveMonitoringTask({
+      task_id: 'task_stale_single_batch',
+      keyword: 'nexg 2n 证据测试',
+      category: 'nexg2_nylon',
+      target_price: 1600,
+      price_floor: 700,
+      interval_sec: 1800,
+      status: 'alerting',
+      historical_low_item_id: '829103810293',
+      historical_low_url: 'https://www.goofish.com/item?id=829103810293',
+    });
+    recordPriceHistory([
+      { item_id: '829103810293', title: 'NEXG 2N 样本1', price: '¥1500', price_num: 1500, price_basis: 'listing', item_url: 'https://www.goofish.com/item?id=829103810293' },
+      { item_id: '829103810294', title: 'NEXG 2N 样本2', price: '¥1580', price_num: 1580, price_basis: 'listing', item_url: 'https://www.goofish.com/item?id=829103810294' },
+    ], { task_id: staleTask.task_id, keyword: staleTask.keyword, category: 'nexg2_nylon', target_price: 1600, spotted_at: '2026-10-12T01:42:25.000Z' });
+
+    const evRes = await fetch(`${baseUrl}/api/tasks/${encodeURIComponent(staleTask.task_id)}/evidence?limit=10`);
+    assert.equal(evRes.status, 200);
+    const evData = await evRes.json();
+    assert.equal(evData.evidence.freshness, 'stale');
+    assert.equal(evData.evidence.is_single_snapshot, true);
+    assert.equal(evData.evidence.observation_batches, 1);
+    assert.equal(evData.evidence.monitoring_span_seconds, null);
+    assert.equal(evData.evidence.low_span_seconds, null);
+    assert.equal(evData.evidence.source_url, 'https://www.goofish.com/item?id=829103810293');
+    assert.equal(evData.history_count, 2);
+
+    const statsRes = await fetch(`${baseUrl}/api/stats`);
+    const statsData = await statsRes.json();
+    assert.equal(statsData.stats.stale_alerting_tasks, 1);
+
+    const histByTask = await fetch(`${baseUrl}/api/history?task_id=${encodeURIComponent(staleTask.task_id)}`);
+    const histData = await histByTask.json();
+    assert.equal(histData.count, 2);
+
+    // Add a second batch at a later minute to verify span calculation
+    recordPriceHistory([
+      { item_id: '829103810293', title: 'NEXG 2N 样本1', price: '¥1490', price_num: 1490, price_basis: 'listing', item_url: 'https://www.goofish.com/item?id=829103810293' },
+    ], { task_id: staleTask.task_id, keyword: staleTask.keyword, category: 'nexg2_nylon', target_price: 1600, spotted_at: '2026-10-12T02:42:25.000Z' });
+
+    const evRes2 = await fetch(`${baseUrl}/api/tasks/${encodeURIComponent(staleTask.task_id)}/evidence?limit=10`);
+    const evData2 = await evRes2.json();
+    assert.equal(evData2.evidence.observation_batches, 2);
+    assert.equal(evData2.evidence.is_single_snapshot, false);
+    assert.equal(evData2.evidence.monitoring_span_seconds, 3600);
+    assert.equal(evData2.evidence.low_span_seconds, 3600);
+
+    deleteMonitoringTask(staleTask.task_id);
   });
 
   await t.test('7. REST API: POST /api/diagnose runs two-sided inspection pipeline', async () => {
