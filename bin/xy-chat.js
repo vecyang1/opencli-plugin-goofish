@@ -17,6 +17,12 @@ import { isAccessoryTitle, inferCategory, getProductSpec } from '../src/contract
 import { humanDelay } from '../clis/goofish/_shared.js';
 import { startDashboardServer } from '../src/server.js';
 import { syncWithNotion } from '../src/notion-sync.js';
+import {
+  parseOpenCliJson,
+  extractOpenCliRows,
+  findConnectedProfile,
+  resolveChromeProfileDir,
+} from '../src/bridge.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,31 +36,39 @@ const defaultBrowserEnv = {
   OPENCLI_BROWSER_COMMAND_TIMEOUT: process.env.OPENCLI_BROWSER_COMMAND_TIMEOUT || '120',
 };
 
-function isProfile38BridgeConnected() {
+function getConnectedBridgeStatus() {
   const raw = execSync('opencli daemon status', { stdio: 'pipe', encoding: 'utf-8', timeout: 8000 });
-  const jsonStr = raw.trim().split('\n').filter(l => l.trim().startsWith('{')).pop() || '{}';
-  const json = JSON.parse(jsonStr);
-  const profiles = Array.isArray(json?.data?.profiles) ? json.data.profiles : [];
-  return profiles.length > 0
-    ? profiles.some(p => (p.contextId === 'wg7phej7' || p.alias === 'chrome') && p.extensionConnected)
-    : Boolean(json?.data?.extensionConnected);
+  return findConnectedProfile(raw);
 }
 
-function ensureProfile38Connected() {
+function ensureBridgeConnected() {
   try {
-    if (!isProfile38BridgeConnected()) {
-      console.warn('⚠️ 检测到 Chrome Profile 38 桥接未连接，正在自动拉起并接入...');
-      execSync('open -na "Google Chrome" --args --profile-directory="Profile 38" https://www.goofish.com', { stdio: 'ignore' });
-      // Poll bridge readiness up to 10s (5 x 2s) to avoid cold-start cookie/session hydration races
-      for (let i = 0; i < 5; i++) {
-        execSync('sleep 2');
-        try {
-          if (isProfile38BridgeConnected()) break;
-        } catch (e) {}
-      }
+    const status = getConnectedBridgeStatus();
+    if (status.connected) return status;
+
+    const profileDir = resolveChromeProfileDir();
+    if (!profileDir) {
+      const hint = status.preferred
+        ? `未检测到指定 OpenCLI profile (${status.preferred}) 已连接，请先在对应 Chrome 窗口打开闲鱼并确认扩展已连接。`
+        : '未检测到已连接的 OpenCLI 浏览器扩展；请先打开已登录闲鱼的 Chrome 窗口（或通过 GOOFISH_CHROME_PROFILE / GOOFISH_PROFILE_CONTEXT 指定）。';
+      console.warn(`⚠️ ${hint}`);
+      return status;
     }
+
+    console.warn(`⚠️ 检测到 Chrome ${profileDir} 桥接未连接，正在自动拉起并接入...`);
+    execSync(`open -na "Google Chrome" --args --profile-directory=${JSON.stringify(profileDir)} https://www.goofish.com`, { stdio: 'ignore' });
+    // Poll bridge readiness up to 10s (5 x 2s) to avoid cold-start cookie/session hydration races
+    for (let i = 0; i < 5; i++) {
+      execSync('sleep 2');
+      try {
+        const next = getConnectedBridgeStatus();
+        if (next.connected) return next;
+      } catch (e) {}
+    }
+    return status;
   } catch (err) {
     // 忽略预检偶发错误，由后续常规流程承接
+    return { connected: false, profile: null, preferred: '' };
   }
 }
 
@@ -144,35 +158,40 @@ async function main() {
     case 'doctor': {
       const quickMode = subArgs.includes('--quick');
       console.log('🔍 正在诊断闲鱼 CLI 与浏览器环境...');
-      ensureProfile38Connected();
+      const bridgeStatus = ensureBridgeConnected();
       const doc = runOpenCli('whoami', ['-f', 'json']);
+      const docCombined = `${doc.stdout}\n${doc.stderr}`;
+      const docParsed = parseOpenCliJson(doc.stdout);
+      const docRows = extractOpenCliRows(doc.stdout);
       let bridgeOk = false;
       let authOk = false;
       let searchOk = false;
       let searchGateMsg = '⏭️ 已跳过 (--quick)';
       let nick = '-';
 
-      if (doc.status === 77 || doc.stdout.includes('AUTH_REQUIRED') || doc.stderr.includes('AUTH_REQUIRED')) {
+      if (doc.status === 77 || docCombined.includes('AUTH_REQUIRED')) {
         bridgeOk = true;
         authOk = false;
-      } else if (doc.stdout.includes('"status"') || doc.stdout.includes('已登录')) {
+      } else if (docParsed && docParsed.ok === false) {
+        bridgeOk = bridgeStatus.connected;
+        authOk = false;
+      } else if (docRows.length > 0 && (docRows[0]?.nick || docRows[0]?.status)) {
         bridgeOk = true;
-        try {
-          const parsed = JSON.parse(doc.stdout);
-          const row = Array.isArray(parsed) ? parsed[0] : (Array.isArray(parsed?.data) ? parsed.data[0] : null);
-          nick = row?.nick || '已登录用户';
-          authOk = !['登录', '立即登录', '扫码登录', '请登录'].includes(String(nick).trim());
-        } catch (e) {
-          nick = '已登录用户';
-          authOk = true;
-        }
+        const row = docRows[0];
+        nick = row?.nick || '已登录用户';
+        authOk = !['登录', '立即登录', '扫码登录', '请登录', ''].includes(String(nick).trim());
+      } else if (doc.stdout.includes('已登录')) {
+        bridgeOk = true;
+        nick = '已登录用户';
+        authOk = true;
       }
 
       if (bridgeOk && authOk && !quickMode) {
         const searchProbe = runOpenCli('search', ['吉他', '--limit', '1', '-f', 'json']);
-        if (searchProbe.status === 77 || searchProbe.stdout.includes('AUTH_REQUIRED') || searchProbe.stderr.includes('AUTH_REQUIRED')) {
+        const probeCombined = `${searchProbe.stdout}\n${searchProbe.stderr}`;
+        if (searchProbe.status === 77 || probeCombined.includes('AUTH_REQUIRED')) {
           searchOk = false;
-          searchGateMsg = '⚠️ 个人主页已登录，但 /search 触发 Baxia 二次登录校验 (退出码 77，请在 Profile 38 打开搜索页扫码)';
+          searchGateMsg = '⚠️ 个人主页已登录，但 /search 触发 Baxia 二次登录校验 (退出码 77，请在已连接浏览器打开搜索页扫码)';
         } else if (searchProbe.status === 0) {
           searchOk = true;
           searchGateMsg = '✅ 正常 (MTOP 搜索通道畅通)';
@@ -187,8 +206,9 @@ async function main() {
         searchOk = true;
       }
 
-      console.log(`[1/4] OpenCLI 桥接状态 : ${bridgeOk ? '✅ 正常 (Chrome Profile 38 已接入)' : '❌ 未就绪 (请检查 opencli daemon)'}`);
-      console.log(`[2/4] 闲鱼账号登录态   : ${authOk ? `✅ 已登录 (${nick})` : '⚠️ 未登录 (退出码 77, 请在 Profile 38 扫码)'}`);
+      const profileLabel = bridgeStatus.profile?.contextId || (bridgeStatus.connected ? 'connected' : 'none');
+      console.log(`[1/4] OpenCLI 桥接状态 : ${bridgeOk ? `✅ 正常 (profile: ${profileLabel})` : '❌ 未就绪 (请检查 opencli daemon 与浏览器扩展)'}`);
+      console.log(`[2/4] 闲鱼账号登录态   : ${authOk ? `✅ 已登录 (${nick})` : '⚠️ 未登录 (退出码 77, 请在已连接浏览器扫码)'}`);
       console.log(`[3/4] 搜索通道风控态   : ${searchGateMsg}`);
       console.log(`[4/4] SQLite 离线真理库: ✅ 已挂载 (${resolveDbPath()})`);
 
@@ -354,10 +374,7 @@ async function main() {
       }
       console.log(`🔍 正在深度解析商品 [${itemId}] 的多规格与不同选项 (SKU 列表)...`);
       const detRes = runOpenCli('detail', [itemId, '-f', 'json']);
-      let parsed = [];
-      try {
-        parsed = JSON.parse(detRes.stdout);
-      } catch (e) {}
+      const parsed = extractOpenCliRows(detRes.stdout);
 
       if (!parsed || parsed.length === 0) {
         console.error('❌ 获取商品详情失败或商品已下架');
@@ -407,36 +424,30 @@ async function main() {
       console.log('⏳ [1/3] 同步历史订单中...');
       const ordRes = runOpenCli('orders', ['--limit', '100', '-f', 'json']);
       let ordCount = 0;
-      try {
-        const orders = JSON.parse(ordRes.stdout);
-        if (Array.isArray(orders)) {
-          ordCount = saveOrders(orders);
-        }
-      } catch (e) {}
+      const orders = extractOpenCliRows(ordRes.stdout);
+      if (orders.length > 0) {
+        ordCount = saveOrders(orders);
+      }
       console.log(`✅ 已同步 ${ordCount} 笔订单`);
 
       // 2. Sync favorites
       console.log('⏳ [2/3] 同步宝贝收藏夹中...');
       const favRes = runOpenCli('favorites', ['--limit', '50', '-f', 'json']);
       let favCount = 0;
-      try {
-        const favs = JSON.parse(favRes.stdout);
-        if (Array.isArray(favs)) {
-          favCount = saveFavorites(favs);
-        }
-      } catch (e) {}
+      const favs = extractOpenCliRows(favRes.stdout);
+      if (favs.length > 0) {
+        favCount = saveFavorites(favs);
+      }
       console.log(`✅ 已同步 ${favCount} 个收藏宝贝`);
 
       // 3. Sync inbox contacts
       console.log('⏳ [3/3] 同步私信会话列表中...');
       const inRes = runOpenCli('inbox', ['--limit', '50', '-f', 'json']);
       let sessCount = 0;
-      try {
-        const sess = JSON.parse(inRes.stdout);
-        if (Array.isArray(sess)) {
-          sessCount = saveSessions(sess);
-        }
-      } catch (e) {}
+      const sess = extractOpenCliRows(inRes.stdout);
+      if (sess.length > 0) {
+        sessCount = saveSessions(sess);
+      }
       console.log(`✅ 已同步 ${sessCount} 个私信会话`);
 
       console.log('\n📊 本地 SQLite 单一事实来源 (SSOT) 状态:');
@@ -547,11 +558,8 @@ async function main() {
       const { options } = parseCliArgs(subArgs);
       console.log('🔍 正在全量同步私信联系人与关键卖家聊天记录...');
       const inRes = runOpenCli('inbox', ['--limit', '50', '-f', 'json']);
-      let sess = [];
-      try {
-        sess = JSON.parse(inRes.stdout);
-        if (Array.isArray(sess)) saveSessions(sess);
-      } catch (e) {}
+      const sess = extractOpenCliRows(inRes.stdout);
+      if (sess.length > 0) saveSessions(sess);
 
       console.log(`✅ 已读取 ${sess.length} 个会话`);
 
@@ -573,8 +581,8 @@ async function main() {
         try {
           console.log(`  -> 拉取 [${s.contact_name}] 聊天记录 (模拟人类随机思考间歇)...`);
           const msgRes = runOpenCli('messages', [s.contact_name, '--limit', '30', '-f', 'json']);
-          const msgs = JSON.parse(msgRes.stdout);
-          if (Array.isArray(msgs)) {
+          const msgs = extractOpenCliRows(msgRes.stdout);
+          if (msgs.length > 0) {
             saveMessages(s.contact_name, msgs);
           }
           await humanDelay(3500, 6500);
@@ -597,11 +605,11 @@ async function main() {
 
     case 'watch': {
       console.log('📡 正在启动闲鱼新上架与降价实时监听 (推送式实时订阅)...');
-      ensureProfile38Connected();
+      ensureBridgeConnected();
       let res = spawnOpenCli(['xianyu', 'watch', ...subArgs]);
       // 核心脆弱点自愈：若遇到浏览器扩展桥接冷启动抖动 (退出码 69)，自动等待并重试 1 次
       if (res.status === 69) {
-        console.warn('⚠️ 检测到 Browser Bridge (Chrome Profile 38) 处于冷启动或重连状态 (退出码 69)，等待 2.5s 后自动重试...');
+        console.warn('⚠️ 检测到 Browser Bridge 处于冷启动或重连状态 (退出码 69)，等待 2.5s 后自动重试...');
         await new Promise((resolve) => setTimeout(resolve, 2500));
         res = spawnOpenCli(['xianyu', 'watch', ...subArgs]);
       } else if (res.status === 77) {
@@ -676,7 +684,7 @@ async function main() {
 闲鱼生产级全量自动化命令行套件 (xy-chat / opencli xianyu)
 
 使用方式:
-  xy-chat doctor                     诊断环境与 Profile 38 登录态
+  xy-chat doctor                     诊断环境与浏览器登录态
   xy-chat whoami                     查看当前登录闲鱼身份与信用
   xy-chat personal                   查看个人主页完整概览
   xy-chat account                    查看实名与实人认证状态
