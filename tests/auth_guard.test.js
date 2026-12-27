@@ -149,7 +149,8 @@ test('Adapter Contract Gate: watch.js, search.js, and checkout.js enforce uncond
 test('Doctor & Bridge Contract Gate: xy-chat doctor probes search Baxia gate and polls bridge readiness', () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const cliSrc = fs.readFileSync(path.join(root, 'bin/xy-chat.js'), 'utf-8');
-  assert.match(cliSrc, /isProfile38BridgeConnected/, 'bin/xy-chat.js must poll bridge readiness after launch');
+  assert.match(cliSrc, /getConnectedBridgeStatus/, 'bin/xy-chat.js must poll bridge readiness after launch');
+  assert.match(cliSrc, /resolveChromeProfileDir/, 'bin/xy-chat.js must avoid launching missing Chrome profile dirs');
   assert.match(cliSrc, /runOpenCli\('search'/, 'bin/xy-chat.js doctor must probe /search Baxia auth gate');
   assert.match(cliSrc, /!authOk \|\| !searchOk/, 'bin/xy-chat.js doctor must fail non-zero when /search is Baxia-gated');
   assert.match(cliSrc, /res\.status === 77[\s\S]*runOpenCli\('whoami'/, 'bin/xy-chat.js watch must probe whoami before retrying transient exit 77');
