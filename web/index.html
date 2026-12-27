@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>闲鱼低价监控与捡漏中控台 · Goofish Ops</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23070b14'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-size='12' font-weight='700' fill='%2338bdf8'%3EGF%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -58,6 +59,7 @@
     <button class="tab-btn" data-tab="tab-notion" id="tabBtnNotion">
       🔄 Notion 双向同步
     </button>
+    <a href="/official" id="tabOfficialLink" data-testid="official-channel-link" style="margin-left:auto; display:inline-flex; align-items:center; gap:6px; padding:14px 18px; color:var(--accent-cyan); font-size:14px; font-weight:600; text-decoration:none; white-space:nowrap; border-bottom:2px solid transparent;">官方卖家通道</a>
   </nav>
 
   <!-- Main Content Container -->
@@ -386,7 +388,7 @@
         <div class="stat-card">
           <div class="stat-icon green">🤖</div>
           <div class="stat-info">
-            <div class="stat-num" style="font-size: 18px;">Antigravity_260528</div>
+            <div class="stat-num" style="font-size: 18px;">服务端环境变量</div>
             <div class="stat-desc">1Password 无人值守凭证</div>
           </div>
         </div>
@@ -520,6 +522,7 @@
   <!-- Toast Notification Container -->
   <div class="toast-container" id="toastContainer"></div>
 
+  <script src="/telemetry.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
