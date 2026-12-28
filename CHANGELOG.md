@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2026-12-28] - 2026-12-28
+
+### Features
+- Add read-only MCP, alert evidence drawer, non-login PATH fixes, and compliance docs (#3) (`5de355e`)
+
+### Fixes
+- Support dynamic OpenCLI profiles and v2.x JSON envelopes (#2) (`d017b99`)
+
+## [Unreleased]
+
+### Added
+- **Official Seller Channel Console (`/official`, `src/official/*`, `web/official.*`, `tests/official_channel.test.js`)**:
+  - Four-page operator SPA (`#sku`, `#fulfillment`, `#risk`, `#audit`) built with Node built-ins only, targeting documented XianGuanjia Open API endpoints (`https://open.goofish.pro`) with default dry-run, env-only credentials (`XIAN_GUANJIA_APP_KEY`, `XIAN_GUANJIA_APP_SECRET`), server-side write gates, SQLite CAS/locking, readback reconciliation (no auto-retry on unknown outcomes), masked card summaries, secret/PII audit redaction, optional SKU `source_url`, and order `item_id` links.
+  - Added fake upstream (`src/official/fake-upstream.js`) and temp-DB E2E harness (`src/official/e2e-server.js`) so tests never touch live APIs.
+- **0-DB Health, Optional Email Guard & Dual Telemetry (`src/server.js`, `src/start-server.js`, `src/telemetry.js`, `web/telemetry.js`, `tests/production_server.test.js`)**:
+  - Added zero-DB-query `GET /health` / `HEAD /healthz` (`db_touched: false`), authenticated `GET /health/detailed?check_db=1`, standalone env-driven `src/start-server.js` entrypoint, optional `GOOFISH_ALLOWED_EMAILS` identity guard checking `Cf-Access-Authenticated-User-Email`, and zero-dependency Sentry Envelope / HyperDX OTLP telemetry via same-origin `/api/telemetry/{action,error}` with recursive secret scrubbing.
+- **UI & Docs (`web/index.html`, `web/app.js`, `web/styles.css`, `docs/architecture.md`, `README.md`, `.env.example`)**:
+  - Added `/official` navigation link, inline SVG favicon, `?tab=` URL sync with `popstate`, mobile SSE status pill wrapping fix, and scrubbed static credential label from Notion sync view.
+  - Added sanitized `docs/architecture.md` covering buyer console, read-only MCP, alert evidence contract, official seller channel, and dual telemetry.
+  - Sanitized documentation example literals in `src/official/client.js`, `src/official/validation.js`, and `tests/official_channel.test.js`.
+
 ## [2026-11-19] - 2026-11-19
 
 ### Fixed & Resilient Evolution

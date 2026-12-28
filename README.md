@@ -12,7 +12,7 @@
 
 - **平台规则硬边界**：闲鱼《法律声明》（2026-10-07 生效）明确禁止未获事先书面许可的第三方智能体/自动化程序访问或操作闲鱼账号、商品、订单或 IM，也禁止绕过验证码/人机校验。
 - **非合规写入声明**：本仓库中的历史浏览器写入适配器（`edit` / `offline` / `relist` / `delete` / `chat` / `reply`）属于遗留 RPA 实验能力，**不能作为合规的自动发货或无人值守回复方案**。请勿在主卖家号上运行无人值守自动化。
-- **官方与授权卖家通道**：商用发布、SKU/库存管理、订单履约与自动发货，请使用官方或授权服务商通道——如**闲管家开放平台**（`open.goofish.pro`）、**阿奇索/鱼店长**或**闲鱼官方开放平台 ISV**（`open.goofish.com`）。生产部署中的 `/official` 闲管家控制台源码待从生产环境脱敏同步回本仓库。
+- **官方与授权卖家通道**：商用发布、SKU/库存管理、订单履约与自动发货，请使用官方或授权服务商通道——如**闲管家开放平台**（`open.goofish.pro`）、**阿奇索/鱼店长**或**闲鱼官方开放平台 ISV**（`open.goofish.com`）。本仓库已包含脱敏后的 `/official` 闲管家控制台源码（默认 dry-run，服务端强门控，无真实凭据不执行写入）。
 - **双栈分工（不重复造轮子）**：
 
 | 维度 | `opencli-plugin-goofish`（本仓库） | [`fancyboi999/goofish-cli`](https://github.com/fancyboi999/goofish-cli) | 官方/授权通道（闲管家 / 阿奇索 / ISV） |
@@ -33,6 +33,33 @@
 - 🧩 **零依赖只读 MCP (`xy-chat-mcp`)**: 10 个纯本地 SQLite/规则工具（`xy_stats`、`xy_orders`、`xy_favorites`、`xy_candidates`、`xy_reviews`、`xy_pick`、`xy_explain`、`xy_tasks`、`xy_watch_evidence`、`xy_rules`），不启动浏览器、无写操作
 - 💬 **私信与会话分析（只读优先）**: `inbox`, `messages`, `reviews`, `sync-chats` (提取历史沟通并动态投影卖家状态到 `candidates_view`)
 - 📊 **消费分析与导出**: `reason`, `stats`, `export` (Markdown / HTML / JSON)
+
+---
+
+## 官方卖家通道控制台 (`/official`)
+
+`/official` 的卖家 SKU 发布与订单履约只走闲管家公开文档内的开放 API (`https://open.goofish.pro`)：不复用闲鱼登录态，不调用未公开接口，不做 IM 自动回复或绕过风控。2026-10-07 生效的闲鱼规则明确禁止未获事先书面许可的第三方自动化程序操作账号、商品或订单；限速、换环境或多开不能替代授权。接入前先确认平台现行规则、闲管家当前授权范围与账号/类目资格。
+
+```bash
+xy-chat ui --port 3838
+# 打开 http://127.0.0.1:3838/official
+```
+
+四个页面：`#sku` 发布队列（草稿 → 预检 → 创建到闲管家 → 上架 → 读回核对）、`#fulfillment` 订单履约（同步待发货 → 演练 → 发送 → 对账，卡密只显示掩码）、`#risk` 风险中心（凭据、规则确认、合作授权、允许类目/店铺、日上限）、`#audit` 审计日志（脱敏、分页、导出）。
+
+SKU 草稿可选填写「原始 SKU 链接」（仅接受 http/https，最长 2048 字符；保存在本地草稿，不进入发往闲管家的 payload），在列表、编辑表单和详情抽屉中显示。订单快照会保存闲管家返回的商品 `item_id`，并派生「原商品链接」 `https://www.goofish.com/item?id=<item_id>`；只有当上游提供 id 时才会出现，已有订单需要重新同步后才有该字段。两条链接都只是运营定位参考，不保证商品仍在售或对应同一个 SKU，也不是闲管家 API 返回的官方回链。
+
+**默认安全。** 未配置凭据时只做本地草稿与预检；live 写默认关闭。启动 server 前需在环境中设置 `XIAN_GUANJIA_APP_KEY` 和 `XIAN_GUANJIA_APP_SECRET`，并在风险页完成连接测试、规则确认、合作授权、允许类目/店铺白名单与确认短语后才能启用。未知的创建/发布/发货结果只允许读回对账，不会自动重试；卡密池、无卡密发货附言等后台 UI-only 配置仍在闲管家完成，控制台不保存卡密明文或买家 PII。
+
+```bash
+# 全量测试（使用临时 DB，不碰真实数据）
+GOOFISH_DB=/tmp/goofish-test.db npm test
+
+# 仅本地 QA：假上游 + 临时 DB，不连真实闲管家
+GOOFISH_DB=/tmp/official-e2e.db PORT=3848 OFFICIAL_E2E_SEED=1 node src/official/e2e-server.js
+```
+
+官方通道没有沙箱；本仓库的自动验证使用假上游，**未执行真实闲管家 live 写入**。架构与门控见 [docs/architecture.md](docs/architecture.md)。
 
 ---
 

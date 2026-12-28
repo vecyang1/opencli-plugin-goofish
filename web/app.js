@@ -83,31 +83,79 @@ function formatDuration(seconds) {
   return remH > 0 ? `${d} 天 ${remH} 小时` : `${d} 天`;
 }
 
-// 1. Tab Navigation
+// 1. Tab Navigation (URL-synced with popstate)
+const VALID_TABS = new Set(['tab-queue', 'tab-feed', 'tab-history', 'tab-inspector', 'tab-notion']);
+
+function tabFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('tab');
+    if (!raw) return 'tab-queue';
+    const candidate = raw.startsWith('tab-') ? raw : `tab-${raw}`;
+    return VALID_TABS.has(candidate) ? candidate : 'tab-queue';
+  } catch {
+    return 'tab-queue';
+  }
+}
+
+function syncTabToUrl(targetId, replace = false) {
+  try {
+    const shortName = targetId.replace(/^tab-/, '');
+    const url = new URL(window.location.href);
+    if (shortName === 'queue') {
+      url.searchParams.delete('tab');
+    } else {
+      url.searchParams.set('tab', shortName);
+    }
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+    if (replace) {
+      window.history.replaceState({ tab: targetId }, '', nextUrl);
+    } else if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== nextUrl) {
+      window.history.pushState({ tab: targetId }, '', nextUrl);
+    }
+  } catch {}
+}
+
 function initTabs() {
   const tabBtns = document.querySelectorAll('.tab-btn');
   tabBtns.forEach(btn => {
     btn.addEventListener('click', () => {
       const targetId = btn.getAttribute('data-tab');
-      switchTab(targetId);
+      switchTab(targetId, { pushHistory: true });
     });
+  });
+
+  window.addEventListener('popstate', () => {
+    const targetId = tabFromUrl();
+    if (targetId !== state.activeTab) {
+      switchTab(targetId, { pushHistory: false, skipTelemetry: true });
+    }
   });
 }
 
-function switchTab(targetId) {
-  state.activeTab = targetId;
+function switchTab(targetId, opts = {}) {
+  const safeId = VALID_TABS.has(targetId) ? targetId : 'tab-queue';
+  const prevTab = state.activeTab;
+  state.activeTab = safeId;
   document.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.getAttribute('data-tab') === targetId);
+    btn.classList.toggle('active', btn.getAttribute('data-tab') === safeId);
   });
   document.querySelectorAll('.tab-panel').forEach(panel => {
-    panel.classList.toggle('active', panel.id === targetId);
+    panel.classList.toggle('active', panel.id === safeId);
   });
 
+  if (opts.pushHistory) {
+    syncTabToUrl(safeId, false);
+  }
+  if (!opts.skipTelemetry && prevTab !== safeId && window.goofishTelemetry) {
+    window.goofishTelemetry.trackAction('tab_switched', { from: prevTab, to: safeId }, 'ui.navigation');
+  }
+
   // Lazy load data for active tab
-  if (targetId === 'tab-queue') loadTasks();
-  if (targetId === 'tab-feed') loadFeed();
-  if (targetId === 'tab-history') loadHistory();
-  if (targetId === 'tab-inspector') loadRules();
+  if (safeId === 'tab-queue') loadTasks();
+  if (safeId === 'tab-feed') loadFeed();
+  if (safeId === 'tab-history') loadHistory();
+  if (safeId === 'tab-inspector') loadRules();
 }
 
 // 2. Real-Time SSE Subscription
@@ -860,7 +908,12 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('historyKeywordSelect').addEventListener('change', () => loadHistory());
   document.getElementById('btnRefreshHistory').addEventListener('click', () => loadHistory());
 
-  // Initial data load
+  // Initial data load (honor ?tab=... query param)
   loadStats();
-  loadTasks();
+  const initialTab = tabFromUrl();
+  syncTabToUrl(initialTab, true);
+  switchTab(initialTab, { pushHistory: false, skipTelemetry: true });
+  if (window.goofishTelemetry) {
+    window.goofishTelemetry.trackAction('dashboard_loaded', { initial_tab: initialTab }, 'ui.lifecycle');
+  }
 });
