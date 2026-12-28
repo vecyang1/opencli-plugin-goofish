@@ -28,4 +28,10 @@ All tests use fake/temp upstreams and temporary databases. No live seller API or
 
 ## Delivery state
 
-The integration branch is ready to push and open as a PR. Per the task boundary, stop before merge if GitHub checks are absent or blocked. The PR URL and exact remote check state must be recorded after opening the PR.
+- PR: [#4](https://github.com/vecyang1/opencli-plugin-goofish/pull/4).
+- Head: `d27f9b5607ea5819a633adfa7f7ae2970e48f4e7` at the time of PR creation.
+- Base: `main`.
+- GitHub state: `OPEN`, merge state `CLEAN`.
+- Remote check evidence: `gh pr checks 4` reported **no checks reported** on the branch. The read-only `finish-github-pr` inspection therefore proposed `merge_now` because GitHub marked the PR mergeable, but the task boundary requires stopping before merge when checks are absent.
+
+Terminal state is **blocked pending checks**. The next action is to rerun the check readback after CI reports checks, then decide merge under the repository gate. No merge, force-merge, or production operation was performed.
