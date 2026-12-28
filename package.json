@@ -12,7 +12,7 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "test": "node --check clis/goofish/*.js src/*.js bin/*.js && node --test tests/*.test.js",
+    "test": "node --check clis/goofish/*.js src/*.js src/official/*.js bin/*.js && node --test tests/*.test.js",
     "mcp": "node bin/xy-chat-mcp.js",
     "install-cli": "bash scripts/install-cli.sh",
     "install-adapters": "bash scripts/install-adapters.sh"

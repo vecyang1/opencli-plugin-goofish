@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Goofish Ops 官方卖家通道：SKU 草稿预检、闲管家发布、订单履约、风险门控与审计日志。默认 dry-run。">
+  <title>官方卖家通道 · Goofish Ops</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23070b14'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-size='12' font-weight='700' fill='%237dd3fc'%3EGO%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/official.css">
+</head>
+<body>
+  <a class="skip-link" href="#mainContent">跳到主要内容</a>
+
+  <div id="appRoot">
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="brand" href="#sku" aria-label="官方卖家通道 · 返回 SKU 发布队列">
+          <span class="brand-mark" aria-hidden="true">GO</span>
+          <span class="brand-copy">
+            <span class="brand-title">Goofish Ops</span>
+            <span class="brand-sub">官方卖家通道</span>
+          </span>
+        </a>
+      </div>
+
+      <div class="readiness-rail" id="readinessRail" aria-label="系统就绪状态（点击查看风险中心）">
+        <span class="rail-loading">就绪状态读取中…</span>
+      </div>
+
+      <div class="topbar-right">
+        <span class="sse-pill" id="ssePill" data-state="connecting" title="SSE 实时刷新连接状态">
+          <span class="sse-dot" aria-hidden="true"></span>
+          <span id="sseText">实时刷新连接中</span>
+        </span>
+        <a class="topbar-link" href="/">
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>返回监控台</span>
+        </a>
+      </div>
+    </header>
+
+    <div class="shell">
+      <aside class="sidebar" aria-label="官方通道导航">
+        <nav class="side-nav" aria-label="页面">
+          <p class="side-heading">官方通道</p>
+          <a class="side-item" href="#sku" data-nav="sku" data-testid="nav-sku">
+            <span class="side-index" aria-hidden="true">01</span>
+            <span class="side-label">SKU 发布队列</span>
+            <span class="side-count" id="navCountSku">–</span>
+          </a>
+          <a class="side-item" href="#fulfillment" data-nav="fulfillment" data-testid="nav-fulfillment">
+            <span class="side-index" aria-hidden="true">02</span>
+            <span class="side-label">订单履约</span>
+            <span class="side-count" id="navCountOrders">–</span>
+          </a>
+          <a class="side-item" href="#risk" data-nav="risk" data-testid="nav-risk">
+            <span class="side-index" aria-hidden="true">03</span>
+            <span class="side-label">风险中心</span>
+            <span class="side-count" id="navCountRisk">–</span>
+          </a>
+          <a class="side-item" href="#audit" data-nav="audit" data-testid="nav-audit">
+            <span class="side-index" aria-hidden="true">04</span>
+            <span class="side-label">审计日志</span>
+            <span class="side-count" id="navCountAudit" aria-hidden="true"></span>
+          </a>
+        </nav>
+
+        <div class="side-foot">
+          <div class="side-status">
+            <span class="side-status-label">运行模式</span>
+            <span class="side-status-value" id="sidebarMode">读取中…</span>
+          </div>
+          <p class="side-note">默认 dry-run。只有服务端 gate 全部通过、且经显式确认后才会触发 live 写入。</p>
+          <div class="mode-legend" aria-label="状态语义">
+            <span class="legend-item"><span class="legend-dot" data-tone="muted"></span>演练 / 未连接</span>
+            <span class="legend-item"><span class="legend-dot" data-tone="info"></span>实时读取</span>
+            <span class="legend-item"><span class="legend-dot" data-tone="warn"></span>实时写入</span>
+            <span class="legend-item"><span class="legend-dot" data-tone="ok"></span>已读回对上</span>
+            <span class="legend-item"><span class="legend-dot" data-tone="danger"></span>未知需对账</span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="content" id="mainContent" tabindex="-1">
+
+        <!-- ===================== 01 SKU 发布队列 ===================== -->
+        <section id="page-sku" class="page" data-page="sku" data-testid="page-sku" hidden aria-labelledby="skuTitle">
+          <header class="page-head">
+            <div>
+              <p class="eyebrow">SKU QUEUE <span class="eyebrow-sep">/</span> 发布</p>
+              <h1 id="skuTitle">SKU 发布队列</h1>
+              <p class="page-desc">本地草稿 → 预检 → 创建到闲管家 → 上架 → 读回核对。HTTP 成功只记「已接受」，读回对上才记为「已验证上架」。</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-ghost" type="button" id="skuRefresh" data-testid="sku-refresh">刷新</button>
+              <button class="btn btn-primary" type="button" id="skuNew" data-testid="new-sku">新建草稿</button>
+            </div>
+          </header>
+
+          <div class="stat-grid" aria-label="SKU 统计">
+            <div class="stat" data-stat="total">
+              <div class="stat-label">草稿总数</div>
+              <div class="stat-value mono" id="skuStatTotal">–</div>
+              <div class="stat-hint">本地全部 SKU 草稿</div>
+            </div>
+            <div class="stat" data-stat="preflight">
+              <div class="stat-label">预检通过</div>
+              <div class="stat-value mono" id="skuStatReady">–</div>
+              <div class="stat-hint">可进入 live create</div>
+            </div>
+            <div class="stat" data-stat="progress">
+              <div class="stat-label">创建 / 发布中</div>
+              <div class="stat-value mono" id="skuStatProgress">–</div>
+              <div class="stat-hint">created / publishing / submitting</div>
+            </div>
+            <div class="stat" data-stat="live">
+              <div class="stat-label">已验证上架</div>
+              <div class="stat-value mono" id="skuStatLive">–</div>
+              <div class="stat-hint">读回核对通过 published</div>
+            </div>
+          </div>
+
+          <div class="notice" id="skuGateNotice" data-tone="warn" hidden></div>
+
+          <div class="list-panel">
+            <div class="toolbar">
+              <div class="toolbar-group">
+                <label class="inline-label" for="skuStatusFilter">状态</label>
+                <select id="skuStatusFilter" class="select" data-testid="sku-status-filter">
+                  <option value="">全部状态</option>
+                  <option value="draft">草稿</option>
+                  <option value="preflight_passed">预检通过</option>
+                  <option value="preflight_failed">预检失败</option>
+                  <option value="create_submitting">创建提交中</option>
+                  <option value="created">已创建 · 待上架</option>
+                  <option value="create_unknown">创建结果未知</option>
+                  <option value="publish_submitting">上架提交中</option>
+                  <option value="publishing">已上架 · 待读回</option>
+                  <option value="published">已验证上架</option>
+                  <option value="mismatch">远端不一致</option>
+                  <option value="needs_attention">需人工核对</option>
+                  <option value="failed">失败</option>
+                </select>
+              </div>
+              <div class="toolbar-group grow">
+                <label class="sr-only" for="skuSearch">搜索 SKU</label>
+                <input type="search" id="skuSearch" class="input search" placeholder="搜索标题 / 店铺" autocomplete="off" data-testid="sku-search">
+              </div>
+              <span class="result-count" id="skuCount">–</span>
+            </div>
+
+            <div class="error-banner" id="skuError" role="alert" hidden></div>
+
+            <div class="table-wrap">
+              <table class="data-table sku-table">
+                <thead>
+                  <tr>
+                    <th scope="col">标题 / 远端 ID</th>
+                    <th scope="col">店铺</th>
+                    <th scope="col" class="num">规格</th>
+                    <th scope="col" class="num">价格</th>
+                    <th scope="col">状态</th>
+                    <th scope="col">更新时间</th>
+                    <th scope="col" class="actions-col">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="skuTbody"></tbody>
+              </table>
+              <div class="state-block" id="skuLoading" hidden>加载 SKU 草稿…</div>
+              <div class="state-block" id="skuEmpty" hidden></div>
+            </div>
+            <div class="list-foot" id="skuFoot"></div>
+          </div>
+        </section>
+
+        <!-- ===================== 02 订单履约 ===================== -->
+        <section id="page-fulfillment" class="page" data-page="fulfillment" data-testid="page-fulfillment" hidden aria-labelledby="fulfillmentTitle">
+          <header class="page-head">
+            <div>
+              <p class="eyebrow">FULFILLMENT <span class="eyebrow-sep">/</span> 履约</p>
+              <h1 id="fulfillmentTitle">订单履约</h1>
+              <p class="page-desc">同步官方待发货订单 → 演练计划 → 发货 → 读回核对。发送结果未知时只允许对账，不盲目重试。</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-ghost" type="button" id="fulfillmentConnectTest" data-testid="fulfillment-connect-test">连接测试</button>
+              <button class="btn btn-ghost" type="button" id="fulfillmentRefresh" data-testid="fulfillment-refresh">刷新缓存</button>
+              <button class="btn btn-primary" type="button" id="fulfillmentSync" data-testid="sync-orders">同步待发货订单</button>
+            </div>
+          </header>
+
+          <div class="stat-grid" aria-label="履约统计">
+            <div class="stat" data-stat="ready">
+              <div class="stat-label">待发货</div>
+              <div class="stat-value mono" id="fStatReady">–</div>
+              <div class="stat-hint">本地 ready，可演练/发货</div>
+            </div>
+            <div class="stat" data-stat="verify">
+              <div class="stat-label">等待核对</div>
+              <div class="stat-value mono" id="fStatVerify">–</div>
+              <div class="stat-hint">accepted + unknown + sending</div>
+            </div>
+            <div class="stat" data-stat="delivered">
+              <div class="stat-label">已读回确认</div>
+              <div class="stat-value mono" id="fStatDelivered">–</div>
+              <div class="stat-hint">订单状态 21 / 22 已对账</div>
+            </div>
+            <div class="stat" data-stat="manual">
+              <div class="stat-label">需人工处理</div>
+              <div class="stat-value mono" id="fStatManual">–</div>
+              <div class="stat-hint">failed / blocked</div>
+            </div>
+          </div>
+
+          <div class="notice" id="fulfillmentGateNotice" data-tone="warn" hidden></div>
+          <div class="notice" id="fulfillmentCredHint" data-tone="danger" hidden></div>
+
+          <div class="list-panel">
+            <div class="toolbar wrap">
+              <div class="chip-row" id="fulfillmentChips" role="group" aria-label="履约状态筛选">
+                <button type="button" class="chip is-active" data-fulfill-view="" data-testid="fulfillment-chip-all">全部</button>
+                <button type="button" class="chip" data-fulfill-view="ready" data-testid="fulfillment-chip-ready">待处理</button>
+                <button type="button" class="chip" data-fulfill-view="waiting_verify" data-testid="fulfillment-chip-verify">等待核对</button>
+                <button type="button" class="chip" data-fulfill-view="delivered" data-testid="fulfillment-chip-delivered">已发货 / 已确认</button>
+                <button type="button" class="chip" data-fulfill-view="needs_manual" data-testid="fulfillment-chip-problem">失败 / 阻塞</button>
+              </div>
+              <div class="toolbar-group grow">
+                <label class="sr-only" for="fulfillmentSearch">搜索订单</label>
+                <input type="search" id="fulfillmentSearch" class="input search" placeholder="搜索订单号 / 标题 / 规格" autocomplete="off" data-testid="fulfillment-search">
+              </div>
+              <span class="result-count" id="fulfillmentCount">–</span>
+            </div>
+
+            <div class="error-banner" id="fulfillmentError" role="alert" hidden></div>
+
+            <div class="table-wrap">
+              <table class="data-table orders-table">
+                <thead>
+                  <tr>
+                    <th scope="col">订单号</th>
+                    <th scope="col">商品 / 规格</th>
+                    <th scope="col" class="num">实付</th>
+                    <th scope="col">订单状态</th>
+                    <th scope="col">履约状态</th>
+                    <th scope="col">最近同步</th>
+                    <th scope="col" class="actions-col">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="fulfillmentTbody"></tbody>
+              </table>
+              <div class="state-block" id="fulfillmentLoading" hidden>加载订单…</div>
+              <div class="state-block" id="fulfillmentEmpty" hidden></div>
+            </div>
+            <div class="list-foot" id="fulfillmentFoot"></div>
+          </div>
+
+          <div class="card card-note">
+            <h2>卡密回执与库存边界</h2>
+            <p>卡密库存与发卡规则在闲管家后台维护；本控制台仅按订单读取脱敏发放回执，不保存卡密明文。本页面不提供卡密上传或创建。</p>
+          </div>
+        </section>
+
+        <!-- ===================== 03 风险中心 ===================== -->
+        <section id="page-risk" class="page" data-page="risk" data-testid="page-risk" hidden aria-labelledby="riskTitle">
+          <header class="page-head">
+            <div>
+              <p class="eyebrow">RISK CONTROL <span class="eyebrow-sep">/</span> 风险中心</p>
+              <h1 id="riskTitle">风险中心</h1>
+              <p class="page-desc">这里展示服务端实时计算的 gates 与 blocker；页面只负责展示与提交非敏感策略，不复制门控逻辑。</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-ghost" type="button" id="riskRefresh" data-testid="risk-refresh">刷新就绪状态</button>
+            </div>
+          </header>
+
+          <div class="error-banner" id="riskError" role="alert" hidden></div>
+          <div class="readiness-grid" id="riskReadiness" aria-label="就绪状态总览"></div>
+          <p class="risk-meta" id="riskMeta"></p>
+
+          <div class="risk-columns">
+            <div class="card">
+              <header class="card-head">
+                <h2>阻塞项与提示</h2>
+                <span class="card-meta" id="riskBlockersMeta">–</span>
+              </header>
+              <div class="blocker-list" id="riskBlockers"></div>
+            </div>
+            <div class="card">
+              <header class="card-head">
+                <h2>Gate 明细</h2>
+                <span class="card-meta">服务端计算 · 每次 live 操作重新校验</span>
+              </header>
+              <div class="gate-list" id="riskGates"></div>
+            </div>
+          </div>
+
+          <div class="risk-columns">
+            <div class="card" id="armCard">
+              <header class="card-head">
+                <h2>Live 写入开关</h2>
+                <span class="badge" id="armBadge" data-tone="muted">–</span>
+              </header>
+              <p class="card-desc">启用后仍需每次 live 操作重新通过凭据 / 规则 / 授权 / 上限 / 白名单等全部门控，并在确认弹窗中确认。停用立即生效，无需口令。</p>
+              <div class="arm-row">
+                <button class="btn btn-danger" id="armEnableBtn" data-testid="risk-arm" type="button">启用 live 写入</button>
+                <button class="btn btn-secondary" id="armDisableBtn" data-testid="risk-disarm" type="button">停用 live 写入</button>
+              </div>
+              <p class="hint" id="armHint"></p>
+            </div>
+
+            <div class="card" id="policyCard">
+              <header class="card-head">
+                <h2>平台规则确认</h2>
+                <span class="badge" id="policyBadge" data-tone="muted">–</span>
+              </header>
+              <p class="card-desc">当前要求规则版本 <code>2026-10-07</code>（闲鱼《法律声明》与站外引流治理要求）。确认仅表示操作员已阅读，不构成平台授权。</p>
+              <dl class="kv" id="policyMeta"></dl>
+              <div class="card-actions">
+                <button class="btn btn-primary" id="policyAckBtn" data-testid="policy-ack" type="button">确认已阅读平台规则</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="risk-columns">
+            <div class="card" id="partnerCard">
+              <header class="card-head">
+                <h2>合作授权人工核实</h2>
+                <span class="badge" id="partnerBadge" data-tone="muted">–</span>
+              </header>
+              <p class="card-desc">这是操作员自述，并非平台自动校验。请确认已取得闲管家 / 闲鱼书面授权与对应店铺、类目范围后再勾选。</p>
+              <form id="partnerForm" novalidate>
+                <div class="form-field">
+                  <label for="partnerNote">授权备注</label>
+                  <input id="partnerNote" class="input" type="text" maxlength="300" autocomplete="off" placeholder="如：书面授权邮件编号 / 授权范围">
+                </div>
+                <div class="form-field">
+                  <label for="partnerExpiry">授权到期日（可选）</label>
+                  <input id="partnerExpiry" class="input" type="date">
+                </div>
+                <label class="checkline">
+                  <input type="checkbox" id="partnerConfirm">
+                  <span>我确认已核实合作授权（人工确认，非平台自动校验）</span>
+                </label>
+                <div class="card-actions">
+                  <button class="btn btn-primary" id="partnerAckBtn" type="button" data-testid="partner-ack">保存确认</button>
+                  <button class="btn btn-ghost" id="partnerClearBtn" type="button" data-testid="partner-clear">清除确认</button>
+                </div>
+                <p class="field-error" id="partnerError" role="alert" hidden></p>
+              </form>
+              <dl class="kv" id="partnerMeta"></dl>
+            </div>
+
+            <div class="card" id="shopsCard">
+              <header class="card-head">
+                <h2>已缓存店铺</h2>
+                <span class="card-meta" id="shopsMeta">–</span>
+              </header>
+              <p class="card-desc">通过「测试连接」读取闲管家授权店铺列表并缓存非敏感元数据；不保存 AppKey / AppSecret。</p>
+              <div class="card-actions">
+                <button class="btn btn-secondary" id="connectTestBtn" data-testid="connect-test" type="button">测试连接（读取店铺列表）</button>
+              </div>
+              <div class="error-banner" id="connectError" role="alert" hidden></div>
+              <div class="error-banner" id="connectResult" data-tone="ok" hidden></div>
+              <div class="shops-list" id="shopsList"></div>
+            </div>
+          </div>
+
+          <div class="card" id="settingsCard">
+            <header class="card-head">
+              <h2>控制参数</h2>
+              <span class="card-meta" id="settingsMeta">–</span>
+            </header>
+            <p class="card-desc">每日上限、类目 / 店铺白名单与屏蔽词保存在服务端 SQLite，保存后立即用于后续 gate 计算。空的白名单表示拒绝所有；屏蔽词会与内置基线合并。</p>
+            <form id="settingsForm" novalidate>
+              <div class="form-grid">
+                <div class="form-field">
+                  <label for="settingsPublishCap">每日发布上限 daily_publish_cap</label>
+                  <input id="settingsPublishCap" class="input" type="number" min="0" max="100000" step="1" inputmode="numeric">
+                </div>
+                <div class="form-field">
+                  <label for="settingsDeliveryCap">每日发货上限 daily_delivery_cap</label>
+                  <input id="settingsDeliveryCap" class="input" type="number" min="0" max="100000" step="1" inputmode="numeric">
+                </div>
+              </div>
+              <div class="form-grid">
+                <div class="form-field">
+                  <label for="settingsAllowedCategories">允许的类目 ID（每行一个 channel_cat_id）</label>
+                  <textarea id="settingsAllowedCategories" class="textarea mono" rows="4" spellcheck="false" placeholder="每行一个 channel_cat_id；留空 = 全部拒绝"></textarea>
+                </div>
+                <div class="form-field">
+                  <label for="settingsAllowedShops">允许的店铺 user_name（每行一个）</label>
+                  <textarea id="settingsAllowedShops" class="textarea mono" rows="4" spellcheck="false" placeholder="每行一个 user_name；留空 = 全部拒绝"></textarea>
+                </div>
+              </div>
+              <div class="form-field">
+                <label for="settingsBlockedTerms">额外屏蔽词（每行一个，与内置基线合并）</label>
+                <textarea id="settingsBlockedTerms" class="textarea mono" rows="3" spellcheck="false" placeholder="微信&#10;加我&#10;vx"></textarea>
+              </div>
+              <div class="card-actions">
+                <button class="btn btn-primary" type="submit" id="settingsSave" data-testid="settings-save">保存控制参数</button>
+                <span class="hint" id="settingsHint"></span>
+              </div>
+              <p class="field-error" id="settingsError" role="alert" hidden></p>
+            </form>
+          </div>
+
+          <div class="risk-columns">
+            <div class="card">
+              <header class="card-head"><h2>平台边界</h2></header>
+              <ul class="link-list">
+                <li><a href="https://terms.alicdn.com/legal-agreement/terms/suit_bu1_taobao/suit_bu1_taobao202103061039_91765.html" target="_blank" rel="noopener noreferrer">闲鱼《法律声明》（2026-10-07）</a></li>
+                <li><a href="https://s.apifox.cn/3ac13d69-5a38-4536-ae9b-a54001854ef8/llms.txt" target="_blank" rel="noopener noreferrer">闲管家 Open API 文档索引</a></li>
+                <li><a href="https://open.goofish.pro" target="_blank" rel="noopener noreferrer">闲管家开放平台</a></li>
+              </ul>
+              <p class="card-desc">本模块只调用 <code>https://open.goofish.pro</code> 已公开文档中的接口。合作授权范围必须以书面确认为准；本控制台不构成法律意见，也不替代平台许可。未获书面授权前不要启用 live 写入。</p>
+            </div>
+            <div class="card">
+              <header class="card-head"><h2>本控制台不做什么</h2></header>
+              <ul class="plain-list">
+                <li>不提供聊天 / 消息 API，不做自动回复。</li>
+                <li>不做 RPA，不打开 Chrome，不逆向闲鱼 App 或抓取网络流量。</li>
+                <li>不调用未公开的闲鱼接口，不绕过平台风控、验证码或人机校验。</li>
+                <li>不保存、上传或创建卡密库存；只读取脱敏发放回执。</li>
+                <li>不保存 AppKey / AppSecret、卡密明文、买家手机号或地址。</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== 04 审计日志 ===================== -->
+        <section id="page-audit" class="page" data-page="audit" data-testid="page-audit" hidden aria-labelledby="auditTitle">
+          <header class="page-head">
+            <div>
+              <p class="eyebrow">AUDIT LEDGER <span class="eyebrow-sep">/</span> 审计</p>
+              <h1 id="auditTitle">审计日志</h1>
+              <p class="page-desc">每一次预检、实时读取、实时写入与设置变更都会落库。请求与响应已由服务端脱敏，不包含密钥、卡密明文或买家 PII。</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-ghost" type="button" id="auditRefresh" data-testid="audit-refresh">刷新</button>
+              <button class="btn btn-secondary" type="button" id="auditExport" data-testid="audit-export">导出 JSON</button>
+            </div>
+          </header>
+
+          <form class="filter-panel card" id="auditFilterForm" novalidate>
+            <div class="filter-grid">
+              <div class="form-field">
+                <label for="auditActionFilter">操作</label>
+                <select id="auditActionFilter" class="select">
+                  <option value="">全部操作</option>
+                  <option value="settings.update">settings.update · 保存控制参数</option>
+                  <option value="settings.arm">settings.arm · 写入开关</option>
+                  <option value="settings.policy_ack">settings.policy_ack · 平台规则确认</option>
+                  <option value="settings.partner_ack">settings.partner_ack · 合作授权确认</option>
+                  <option value="connection.test">connection.test · 测试连接</option>
+                  <option value="catalog.categories">catalog.categories · 读取类目</option>
+                  <option value="catalog.attributes">catalog.attributes · 读取属性</option>
+                  <option value="sku.preflight">sku.preflight · SKU 预检</option>
+                  <option value="sku.create">sku.create · 创建到闲管家</option>
+                  <option value="sku.publish">sku.publish · 上架到闲管家</option>
+                  <option value="sku.reconcile">sku.reconcile · 读回核对</option>
+                  <option value="sku.delete">sku.delete · 删除草稿</option>
+                  <option value="order.sync">order.sync · 同步订单</option>
+                  <option value="order.preview">order.preview · 发货演练</option>
+                  <option value="order.send">order.send · 发货</option>
+                  <option value="order.reconcile">order.reconcile · 订单对账</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="auditStatusFilter">状态</label>
+                <select id="auditStatusFilter" class="select">
+                  <option value="">全部状态</option>
+                  <option value="ok">ok · 成功</option>
+                  <option value="failed">failed · 失败</option>
+                  <option value="blocked">blocked · 被门控拦截</option>
+                  <option value="unknown">unknown · 结果未知</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="auditModeFilter">模式</label>
+                <select id="auditModeFilter" class="select">
+                  <option value="">全部模式</option>
+                  <option value="preview">preview · 预检 / 演练</option>
+                  <option value="live_read">live_read · 实时读取</option>
+                  <option value="live_write">live_write · 实时写入</option>
+                  <option value="settings">settings · 设置变更</option>
+                </select>
+              </div>
+              <div class="form-field grow">
+                <label for="auditSearch">文本搜索</label>
+                <input type="search" id="auditSearch" class="input" placeholder="summary / entity id / operation id" autocomplete="off">
+              </div>
+              <div class="form-field">
+                <label for="auditFrom">开始时间</label>
+                <input type="datetime-local" id="auditFrom" class="input">
+              </div>
+              <div class="form-field">
+                <label for="auditTo">结束时间</label>
+                <input type="datetime-local" id="auditTo" class="input">
+              </div>
+              <div class="form-field narrow">
+                <label for="auditLimit">每页</label>
+                <select id="auditLimit" class="select">
+                  <option value="50">50</option>
+                  <option value="100">100</option>
+                  <option value="200">200</option>
+                </select>
+              </div>
+            </div>
+            <div class="filter-actions">
+              <button type="submit" class="btn btn-primary" id="auditApply" data-testid="audit-apply">应用筛选</button>
+              <button type="button" class="btn btn-ghost" id="auditReset" data-testid="audit-reset">重置</button>
+              <span class="result-count" id="auditCount">–</span>
+            </div>
+          </form>
+
+          <div class="list-panel">
+            <div class="error-banner" id="auditError" role="alert" hidden></div>
+            <div class="table-wrap">
+              <table class="data-table audit-table">
+                <thead>
+                  <tr>
+                    <th scope="col">时间</th>
+                    <th scope="col">操作</th>
+                    <th scope="col">状态</th>
+                    <th scope="col">模式</th>
+                    <th scope="col">实体</th>
+                    <th scope="col">摘要</th>
+                    <th scope="col" class="num">耗时</th>
+                  </tr>
+                </thead>
+                <tbody id="auditTbody"></tbody>
+              </table>
+              <div class="state-block" id="auditLoading" hidden>加载审计记录…</div>
+              <div class="state-block" id="auditEmpty" hidden>没有符合当前筛选的审计记录。</div>
+            </div>
+            <div class="audit-sentinel" id="auditSentinel" aria-hidden="true"></div>
+            <div class="list-foot" id="auditFoot"></div>
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- ===================== 详情抽屉 ===================== -->
+  <div class="overlay overlay-drawer" id="drawer" hidden>
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <aside class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" tabindex="-1">
+      <header class="drawer-head">
+        <div class="drawer-head-copy">
+          <p class="eyebrow" id="drawerEyebrow">DETAIL</p>
+          <h2 id="drawerTitle">详情</h2>
+          <div class="drawer-sub" id="drawerSub"></div>
+        </div>
+        <button class="icon-btn" type="button" id="drawerClose" aria-label="关闭详情抽屉（Esc）">×</button>
+      </header>
+      <div class="drawer-body" id="drawerBody"></div>
+    </aside>
+  </div>
+
+  <!-- ===================== 通用确认弹窗 ===================== -->
+  <div class="overlay" id="confirmModal" hidden>
+    <div class="modal modal-sm" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody" tabindex="-1">
+      <header class="modal-head">
+        <div>
+          <p class="eyebrow" id="confirmEyebrow">CONFIRM</p>
+          <h2 id="confirmTitle">确认操作</h2>
+        </div>
+        <button class="icon-btn" type="button" id="confirmClose" aria-label="关闭确认弹窗（Esc）">×</button>
+      </header>
+      <div class="modal-body">
+        <div id="confirmBody" class="confirm-body"></div>
+        <label class="checkline" id="confirmCheckWrap">
+          <input type="checkbox" id="confirmCheck">
+          <span id="confirmCheckLabel">我已确认上述操作</span>
+        </label>
+        <div class="form-field" id="confirmPhraseWrap" hidden>
+          <label for="confirmPhrase" id="confirmPhraseLabel">输入确认短语</label>
+          <input id="confirmPhrase" class="input mono" autocomplete="off" spellcheck="false" type="text">
+        </div>
+        <div class="error-banner" id="confirmError" role="alert" hidden></div>
+      </div>
+      <footer class="modal-foot">
+        <span class="modal-foot-note" id="confirmNote"></span>
+        <div class="modal-foot-actions">
+          <button class="btn btn-ghost" type="button" id="confirmCancel">取消</button>
+          <button class="btn btn-primary" type="button" id="confirmOk" data-testid="confirm-ok">确认</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- ===================== SKU 草稿表单弹窗 ===================== -->
+  <div class="overlay" id="skuModal" hidden>
+    <div class="modal modal-xl" role="dialog" aria-modal="true" aria-labelledby="skuFormTitle" tabindex="-1" data-testid="sku-form-modal">
+      <header class="modal-head">
+        <div>
+          <p class="eyebrow">SKU DRAFT</p>
+          <h2 id="skuFormTitle">新建 SKU 草稿</h2>
+        </div>
+        <button class="icon-btn" type="button" id="skuModalClose" aria-label="关闭草稿表单（Esc）">×</button>
+      </header>
+      <form id="skuForm" novalidate>
+        <div class="modal-body">
+          <div class="error-banner" id="skuFormError" role="alert" hidden></div>
+          <input type="hidden" id="skuFormId" value="">
+
+          <fieldset class="form-section">
+            <legend>基本信息</legend>
+            <div class="form-field">
+              <div class="label-row">
+                <label for="fTitle">标题 <span class="req">*</span></label>
+                <span class="counter mono" id="fTitleCount">0 / 60</span>
+              </div>
+              <input id="fTitle" class="input" type="text" autocomplete="off" placeholder="商品标题；非 ASCII 字符按 2 计入加权长度">
+            </div>
+            <div class="form-field">
+              <div class="label-row">
+                <label for="fContent">描述（content） <span class="req">*</span></label>
+                <span class="counter mono" id="fContentCount">0 / 5000</span>
+              </div>
+              <textarea id="fContent" class="textarea" rows="4" placeholder="商品描述；禁止 HTML 标签与站外联系方式"></textarea>
+            </div>
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="fShop">店铺 user_name <span class="req">*</span></label>
+                <input id="fShop" class="input" list="shopOptions" autocomplete="off" placeholder="选择已缓存店铺或手填">
+                <datalist id="shopOptions"></datalist>
+                <p class="hint" id="fShopHint">可从已缓存店铺选择，也可直接填写 user_name。</p>
+              </div>
+              <div class="form-field">
+                <label for="fCatId">类目 ID（channel_cat_id） <span class="req">*</span></label>
+                <input id="fCatId" class="input" autocomplete="off" placeholder="例如 50000001">
+                <div class="catalog-helper">
+                  <button class="btn btn-ghost btn-xs" type="button" id="catalogLoadBtn" data-testid="catalog-load">读取可选类目（实时读取）</button>
+                  <span class="hint" id="catalogHint">需要服务端凭据；不读取也可直接粘贴类目 ID。</span>
+                </div>
+                <div class="catalog-result" id="catalogResult" hidden></div>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset class="form-section">
+            <legend>平台字段</legend>
+            <div class="form-grid cols-4">
+              <div class="form-field">
+                <label for="fItemBizType">商品类型 item_biz_type</label>
+                <select id="fItemBizType" class="select">
+                  <option value="2">2 · 普通商品</option>
+                  <option value="0">0 · 已验货</option>
+                  <option value="10">10 · 验货宝</option>
+                  <option value="16">16 · 品牌授权</option>
+                  <option value="19">19 · 闲鱼严选</option>
+                  <option value="24">24 · 闲鱼特卖</option>
+                  <option value="26">26 · 品牌捡漏</option>
+                  <option value="35">35 · 跨境商品</option>
+                  <option value="40">40 · 酒旅商品</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="fSpBizType">行业类型 sp_biz_type</label>
+                <select id="fSpBizType" class="select">
+                  <option value="1">1 · 手机</option>
+                  <option value="2" selected>2 · 潮品</option>
+                  <option value="3">3 · 家电</option>
+                  <option value="8">8 · 乐器</option>
+                  <option value="9">9 · 3C数码</option>
+                  <option value="16">16 · 奢品</option>
+                  <option value="17">17 · 母婴</option>
+                  <option value="18">18 · 美妆个护</option>
+                  <option value="19">19 · 文玩/珠宝</option>
+                  <option value="20">20 · 游戏电玩</option>
+                  <option value="21">21 · 家居</option>
+                  <option value="22">22 · 虚拟游戏</option>
+                  <option value="23">23 · 租号</option>
+                  <option value="24">24 · 图书</option>
+                  <option value="25">25 · 卡券</option>
+                  <option value="27">27 · 食品</option>
+                  <option value="28">28 · 潮玩</option>
+                  <option value="29">29 · 二手车</option>
+                  <option value="30">30 · 宠植</option>
+                  <option value="31">31 · 工艺礼品</option>
+                  <option value="33">33 · 汽车服务</option>
+                  <option value="99">99 · 其他</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="fStuffStatus">成色 stuff_status</label>
+                <select id="fStuffStatus" class="select">
+                  <option value="0">0 · 无成色（普通商品）</option>
+                  <option value="100">100 · 全新 / 全新未使用</option>
+                  <option value="-1">-1 · 准新</option>
+                  <option value="99">99 · 99新</option>
+                  <option value="95">95 · 95新</option>
+                  <option value="90">90 · 9新</option>
+                  <option value="80">80 · 8新</option>
+                  <option value="70">70 · 7新</option>
+                  <option value="60">60 · 6新</option>
+                  <option value="50">50 · 5新</option>
+                  <option value="40">40 · 未使用·中度瑕疵</option>
+                  <option value="30">30 · 未使用·轻微瑕疵</option>
+                  <option value="20">20 · 未使用·仅拆封</option>
+                  <option value="10">10 · 未使用·准新</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="fExpressWay">物流方式 express_way</label>
+                <select id="fExpressWay" class="select">
+                  <option value="1">1 · 包邮</option>
+                  <option value="2">2 · 按距离计费</option>
+                  <option value="3">3 · 统一运费</option>
+                  <option value="5">5 · 无需邮寄</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-grid cols-3">
+              <div class="form-field">
+                <label for="fProvince">省代码 province <span class="req">*</span></label>
+                <input id="fProvince" class="input" type="number" min="1" step="1" inputmode="numeric" placeholder="如 310000">
+              </div>
+              <div class="form-field">
+                <label for="fCity">市代码 city <span class="req">*</span></label>
+                <input id="fCity" class="input" type="number" min="1" step="1" inputmode="numeric" placeholder="如 310100">
+              </div>
+              <div class="form-field">
+                <label for="fDistrict">区代码 district <span class="req">*</span></label>
+                <input id="fDistrict" class="input" type="number" min="1" step="1" inputmode="numeric" placeholder="如 310101">
+              </div>
+            </div>
+            <div class="form-grid cols-3">
+              <div class="form-field">
+                <label for="fOuterId">外部单号 outer_id（可选）</label>
+                <input id="fOuterId" class="input" autocomplete="off" maxlength="64" placeholder="≤ 64 加权字符">
+              </div>
+              <div class="form-field">
+                <label for="fExpressFee">运费 express_fee（元）</label>
+                <input id="fExpressFee" class="input" type="number" min="0" step="0.01" inputmode="decimal" value="0">
+                <p class="hint">提交时换算为整数分。</p>
+              </div>
+              <div class="form-field">
+                <label for="fServiceSupport">服务项 service_support（可选，逗号分隔）</label>
+                <input id="fServiceSupport" class="input" autocomplete="off" placeholder="如 SDR,FD_24HS">
+              </div>
+            </div>
+            <div class="form-field">
+              <label for="fSourceUrl">原始 SKU 链接（可选）</label>
+              <input id="fSourceUrl" class="input mono" type="url" autocomplete="off" spellcheck="false" maxlength="2048" placeholder="https://www.goofish.com/item?id=..." data-testid="sku-source-url">
+              <p class="hint">仅保存在本地草稿并显示为参考链接；不会写入商品描述，也不会发送给闲管家。支持公网 http(s) 地址。</p>
+            </div>
+          </fieldset>
+
+          <fieldset class="form-section">
+            <legend>图片与类目属性</legend>
+            <div class="form-field">
+              <label for="fImages">图片 URL（每行一个 http(s) 地址） <span class="req">*</span></label>
+              <textarea id="fImages" class="textarea mono" rows="3" spellcheck="false" placeholder="https://..."></textarea>
+              <p class="hint">1–30 张；仅允许公网 http(s) 地址，localhost / 内网地址会被服务端拦截。</p>
+            </div>
+            <div class="form-field">
+              <label for="fChannelPv">可选：类目属性 JSON（channel_pv）</label>
+              <textarea id="fChannelPv" class="textarea mono" rows="3" spellcheck="false" placeholder='[{"property_id":"...","property_name":"...","value_id":"...","value_name":"..."}]'></textarea>
+              <p class="hint">必须为 JSON 数组；留空表示不传 channel_pv。也可先用上方「读取可选类目」再读取属性。</p>
+            </div>
+          </fieldset>
+
+          <fieldset class="form-section">
+            <legend>价格、库存与规格</legend>
+            <div class="form-grid cols-3">
+              <div class="form-field">
+                <label for="fPriceYuan">基础价（元）</label>
+                <input id="fPriceYuan" class="input" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00">
+                <p class="hint" id="fPriceHint">单规格必填；多规格时自动取最低 SKU 价。</p>
+              </div>
+              <div class="form-field">
+                <label for="fStock">基础库存</label>
+                <input id="fStock" class="input" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
+                <p class="hint" id="fStockHint">单规格必填；多规格时自动求和。</p>
+              </div>
+              <div class="form-field derived-field">
+                <span class="label">派生结果（只读）</span>
+                <div class="derived-value mono" id="fDerived">单规格：使用上方基础价 / 库存</div>
+              </div>
+            </div>
+
+            <div class="sku-rows-head">
+              <div>
+                <h3>多规格 SKU 行</h3>
+                <p class="hint">0 行 = 单规格；2 行及以上 = 多规格；恰好 1 行无效。每行 sku_text 格式 <code>规格:属性;规格:属性</code>（如 <code>颜色:黑色;内存:512G</code>）。</p>
+              </div>
+              <button class="btn btn-secondary btn-sm" type="button" id="addSkuRow" data-testid="add-sku-row">添加规格行</button>
+            </div>
+            <div id="skuRows" class="sku-rows"></div>
+            <div class="state-inline" id="skuRowsEmpty">当前没有规格行：按单规格发布，使用上方基础价与库存。</div>
+            <div class="field-error" id="skuRowsError" role="alert" hidden></div>
+          </fieldset>
+        </div>
+
+        <footer class="modal-foot">
+          <span class="modal-foot-note" id="skuFormModeHint">保存后仅写入本地 SQLite，不会调用上游。</span>
+          <div class="modal-foot-actions">
+            <button class="btn btn-ghost" type="button" id="skuCancelBtn">取消</button>
+            <button class="btn btn-secondary" type="submit" id="skuSaveBtn" data-testid="save-draft">保存草稿</button>
+            <button class="btn btn-primary" type="button" id="skuSavePreflightBtn" data-testid="save-preflight">保存并预检</button>
+          </div>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="false"></div>
+  <div class="sr-only" id="srStatus" role="status" aria-live="polite"></div>
+
+  <script src="/telemetry.js"></script>
+  <script src="/official.js"></script>
+</body>
+</html>
