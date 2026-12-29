@@ -614,20 +614,39 @@ async function main() {
     case 'watch': {
       console.log('📡 正在启动闲鱼新上架与降价实时监听 (推送式实时订阅)...');
       ensureBridgeConnected();
-      let res = spawnOpenCli(['xianyu', 'watch', ...subArgs]);
+      const isDaemonWatch = subArgs.includes('--daemon');
+      const runWatchAttempt = () => (isDaemonWatch
+        ? spawnOpenCli(['xianyu', 'watch', ...subArgs])
+        : spawnOpenCli(['xianyu', 'watch', ...subArgs], { stdio: 'pipe', encoding: 'utf-8' }));
+      const flushWatchAttempt = (attempt) => {
+        if (!isDaemonWatch) {
+          if (attempt.stdout) process.stdout.write(attempt.stdout);
+          if (attempt.stderr) process.stderr.write(attempt.stderr);
+        }
+      };
+
+      let res = runWatchAttempt();
+      let retried = false;
       // 核心脆弱点自愈：若遇到浏览器扩展桥接冷启动抖动 (退出码 69)，自动等待并重试 1 次
       if (res.status === 69) {
         console.warn('⚠️ 检测到 Browser Bridge 处于冷启动或重连状态 (退出码 69)，等待 2.5s 后自动重试...');
         await new Promise((resolve) => setTimeout(resolve, 2500));
-        res = spawnOpenCli(['xianyu', 'watch', ...subArgs]);
+        res = runWatchAttempt();
+        retried = true;
       } else if (res.status === 77) {
         // 冷唤醒态 xdomain-storage 水合竞态自愈：先用 whoami 探活并预热会话，仅在确认已登录时重试 1 次
+        // 缓冲首次输出，避免重试成功后在 stdout 残留 AUTH_REQUIRED 错误 JSON 污染下游解析
         const probe = runOpenCli('whoami', ['-f', 'json']);
-        if (probe.status === 0 && !probe.stdout.includes('AUTH_REQUIRED')) {
-          console.warn('⚠️ 检测到冷唤醒会话水合竞态 (whoami 在线但首次 watch 返回 77)，等待 2s 后自动重试...');
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-          res = spawnOpenCli(['xianyu', 'watch', ...subArgs]);
+        if (probe.status === 0 && !probe.stdout.includes('AUTH_REQUIRED') && extractOpenCliRows(probe.stdout).length > 0) {
+          console.warn('⚠️ 检测到冷唤醒会话水合竞态 (whoami 在线但首次 watch 返回 77)，等待 2.5s 后自动重试...');
+          await new Promise((resolve) => setTimeout(resolve, 2500));
+          res = runWatchAttempt();
+          retried = true;
         }
+      }
+      flushWatchAttempt(res);
+      if (retried && res.status === 0) {
+        console.warn('✅ watch 自动重试已恢复成功，已抑制首次瞬态错误 JSON 输出');
       }
       process.exit(res.status ?? 0);
       break;

@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Progressive Cold-Wake Hydration Polling & Watch Retry Stdout Purity (`clis/goofish/_shared.js`, `bin/xy-chat.js`, `tests/auth_guard.test.js`)**:
+  - Updated `checkAuth(page)` in `clis/goofish/_shared.js` from a single fixed 2.5s retry to a bounded progressive wait schedule (`[1.5s, 2.5s]`, up to 4.0s total) while preserving `hydrationWaitSec` override compatibility and strict fail-closed `AUTH_REQUIRED` behavior.
+  - Buffered non-`--daemon` `xy-chat watch` attempts in `bin/xy-chat.js` so a retried exit `69`/`77` discards the stale attempt-1 error JSON instead of concatenating two JSON envelopes onto stdout; verified `whoami` probe returns non-empty rows via `extractOpenCliRows` before retrying exit `77`, and bumped retry settle delay from 2.0s to 2.5s.
+  - Added progressive hydration and subprocess retry output-purity regression tests in `tests/auth_guard.test.js`.
+
 ### Added
 - **Official Seller Channel Console (`/official`, `src/official/*`, `web/official.*`, `tests/official_channel.test.js`)**:
   - Four-page operator SPA (`#sku`, `#fulfillment`, `#risk`, `#audit`) built with Node built-ins only, targeting documented XianGuanjia Open API endpoints (`https://open.goofish.pro`) with default dry-run, env-only credentials (`XIAN_GUANJIA_APP_KEY`, `XIAN_GUANJIA_APP_SECRET`), server-side write gates, SQLite CAS/locking, readback reconciliation (no auto-retry on unknown outcomes), masked card summaries, secret/PII audit redaction, optional SKU `source_url`, and order `item_id` links.

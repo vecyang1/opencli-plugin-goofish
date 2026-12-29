@@ -303,15 +303,23 @@ export async function checkAuth(page, options = {}) {
 
   let isAuthed = await evaluateAuth();
 
-  // Cold-wake SPA hydration grace window: xdomain-storage / MTOP session may lag 2-4s behind settleMs on dormant tabs
+  // Cold-wake SPA hydration grace window: xdomain-storage / MTOP session may lag behind settleMs on dormant tabs.
+  // Progressive bounded polling checks early (1.5s) and extends to 4.0s total before failing closed with exit 77.
   if (!isAuthed && (!isTestEnv() || options.allowHydrationRetry)) {
-    const waitSec = options.hydrationWaitSec ?? 2.5;
-    if (typeof page.wait === 'function') {
-      await page.wait(waitSec);
-    } else {
-      await new Promise(r => setTimeout(r, waitSec * 1000));
+    const waitSchedule = Array.isArray(options.hydrationWaitSchedule)
+      ? options.hydrationWaitSchedule
+      : (options.hydrationWaitSec !== undefined ? [options.hydrationWaitSec] : [1.5, 2.5]);
+    for (const waitSec of waitSchedule) {
+      if (isAuthed) break;
+      const sec = Number(waitSec);
+      if (!Number.isFinite(sec) || sec <= 0) continue;
+      if (typeof page.wait === 'function') {
+        await page.wait(sec);
+      } else {
+        await new Promise(r => setTimeout(r, sec * 1000));
+      }
+      isAuthed = await evaluateAuth();
     }
-    isAuthed = await evaluateAuth();
   }
 
   if (!isAuthed) {

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   checkAuth,
@@ -203,4 +205,140 @@ test('Auth Guard Hydration Retry: recovers when xdomain-storage hydrates after i
     () => checkAuth(trulyLoggedOut, { allowHydrationRetry: true, hydrationWaitSec: 0.01 }),
     (err) => err instanceof AuthRequiredError || err.exitCode === 77
   );
+});
+
+test('Auth Guard Progressive Hydration Schedule: recovers on later poll attempt and fails closed after schedule', async () => {
+  let evalCount = 0;
+  const waited = [];
+  const slowHydratingPage = {
+    wait: async (sec) => { waited.push(sec); },
+    evaluate: async (fn) => {
+      evalCount += 1;
+      const prevWindow = globalThis.window;
+      const prevDocument = globalThis.document;
+      globalThis.window = { location: { href: 'https://www.goofish.com/search?q=test' } };
+      const isHydrated = evalCount >= 3;
+      globalThis.document = {
+        body: { innerText: isHydrated ? '消息 发闲置 我的闲鱼' : '登录 首页' },
+        querySelectorAll: (selector) => {
+          if (selector.includes('a[href*="/personal"]')) {
+            return isHydrated ? [{ innerText: '测试买家', children: [] }] : [{ innerText: '登录', children: [] }];
+          }
+          if (selector.includes('button, a, span')) {
+            return isHydrated ? [] : [{ innerText: '登录', children: [] }];
+          }
+          return [];
+        },
+        querySelector: () => null,
+      };
+      try {
+        return fn();
+      } finally {
+        globalThis.window = prevWindow;
+        globalThis.document = prevDocument;
+      }
+    },
+  };
+
+  const ok = await checkAuth(slowHydratingPage, { allowHydrationRetry: true, hydrationWaitSchedule: [0.01, 0.02] });
+  assert.equal(ok, true);
+  assert.equal(evalCount, 3);
+  assert.deepEqual(waited, [0.01, 0.02]);
+
+  const stayedLoggedOutWaits = [];
+  const loggedOutPage = makeMockPage({
+    url: 'https://www.goofish.com/search?q=test',
+    elements: {
+      'a[href*="/personal"]': [{ innerText: '登录', children: [] }],
+      'button, a, span': [{ innerText: '登录', children: [] }],
+    },
+    bodyText: '登录 首页',
+  });
+  loggedOutPage.wait = async (sec) => { stayedLoggedOutWaits.push(sec); };
+  await assert.rejects(
+    () => checkAuth(loggedOutPage, { allowHydrationRetry: true, hydrationWaitSchedule: [0.01, 0.02] }),
+    (err) => err instanceof AuthRequiredError || err.exitCode === 77
+  );
+  assert.deepEqual(stayedLoggedOutWaits, [0.01, 0.02]);
+});
+
+test('Watch Retry Output Purity: suppresses transient AUTH_REQUIRED JSON on recovered retry and preserves exit 77 on real logout', () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'goofish-watch-retry-'));
+  try {
+    const stateFile = path.join(tmpDir, 'count');
+    const stubBin = path.join(tmpDir, 'opencli');
+    const stubCode = `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const mode = process.env.STUB_MODE || 'recover';
+if (args[0] === 'daemon' && args[1] === 'status') {
+  console.log(JSON.stringify({ ok: true, data: { extensionConnected: true, profiles: [{ contextId: 'stub', extensionConnected: true, default: true }] } }));
+  process.exit(0);
+}
+if (args[0] === 'xianyu' && args[1] === 'whoami') {
+  if (mode === 'logged_out') {
+    console.log(JSON.stringify({ ok: false, error: { code: 'AUTH_REQUIRED', exitCode: 77 } }));
+    process.exit(77);
+  }
+  if (mode === 'empty_whoami') {
+    console.log(JSON.stringify({ ok: true, data: [] }));
+    process.exit(0);
+  }
+  console.log(JSON.stringify({ ok: true, data: [{ nick: 'TestUser', status: 'active' }] }));
+  process.exit(0);
+}
+if (args[0] === 'xianyu' && args[1] === 'watch') {
+  const n = fs.existsSync(${JSON.stringify(stateFile)}) ? Number(fs.readFileSync(${JSON.stringify(stateFile)}, 'utf8')) : 0;
+  fs.writeFileSync(${JSON.stringify(stateFile)}, String(n + 1));
+  if (n === 0 || mode !== 'recover') {
+    console.log(JSON.stringify({ ok: false, error: { code: 'AUTH_REQUIRED', message: 'Not logged in to goofish', exitCode: 77 } }));
+    process.exit(77);
+  }
+  console.log(JSON.stringify({ ok: true, data: [] }));
+  process.exit(0);
+}
+process.exit(1);
+`;
+    fs.writeFileSync(stubBin, stubCode, { mode: 0o755 });
+
+    // Case 1: transient 77 recovers after whoami -> stdout has NO AUTH_REQUIRED JSON, stderr records recovery
+    const recovered = spawnSync(process.execPath, ['bin/xy-chat.js', 'watch', '--iterations', '1', '--diff-only'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, OPENCLI_BIN: stubBin, STUB_MODE: 'recover' },
+      timeout: 20000,
+    });
+    assert.equal(recovered.status, 0, recovered.stderr);
+    assert.doesNotMatch(recovered.stdout, /AUTH_REQUIRED/);
+    assert.match(recovered.stdout, /\{"ok":true,"data":\[\]\}/);
+    assert.match(recovered.stderr, /冷唤醒会话水合竞态/);
+    assert.match(recovered.stderr, /已抑制首次瞬态错误 JSON 输出/);
+
+    // Case 2: real logout -> preserves original AUTH_REQUIRED envelope and exits 77 without retry
+    fs.rmSync(stateFile, { force: true });
+    const loggedOut = spawnSync(process.execPath, ['bin/xy-chat.js', 'watch', '--iterations', '1', '--diff-only'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, OPENCLI_BIN: stubBin, STUB_MODE: 'logged_out' },
+      timeout: 20000,
+    });
+    assert.equal(loggedOut.status, 77);
+    assert.match(loggedOut.stdout, /AUTH_REQUIRED/);
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), '1');
+
+    // Case 3: empty whoami envelope must not trigger a spurious retry
+    fs.rmSync(stateFile, { force: true });
+    const emptyProbe = spawnSync(process.execPath, ['bin/xy-chat.js', 'watch', '--iterations', '1', '--diff-only'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, OPENCLI_BIN: stubBin, STUB_MODE: 'empty_whoami' },
+      timeout: 20000,
+    });
+    assert.equal(emptyProbe.status, 77);
+    assert.match(emptyProbe.stdout, /AUTH_REQUIRED/);
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), '1');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
