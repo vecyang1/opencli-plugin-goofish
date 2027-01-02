@@ -342,3 +342,70 @@ process.exit(1);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Auth Guard Diagnostics: emits sanitized failure reason without query tokens on AUTH_REQUIRED', async () => {
+  const cases = [
+    {
+      name: 'auth_redirect',
+      page: makeMockPage({
+        url: 'https://passport.goofish.com/mini_login.htm?token=secret123',
+        bodyText: '扫码登录',
+      }),
+      expectedReason: 'auth_redirect',
+      expectedUrl: 'https://passport.goofish.com/mini_login.htm',
+    },
+    {
+      name: 'login_iframe',
+      page: makeMockPage({
+        url: 'https://www.goofish.com/search?q=nexg&secret=abc',
+        elements: {
+          iframe: [{ src: 'https://passport.goofish.com/mini_login.htm' }],
+        },
+        bodyText: '搜索结果',
+      }),
+      expectedReason: 'login_iframe',
+      expectedUrl: 'https://www.goofish.com/search',
+    },
+    {
+      name: 'login_button',
+      page: makeMockPage({
+        url: 'https://www.goofish.com/personal?sid=xyz',
+        elements: {
+          'a[href*="/personal"]': [{ innerText: '登录', children: [] }],
+          'button, a, span': [{ innerText: '登录', children: [] }],
+        },
+        bodyText: '登录 首页',
+      }),
+      expectedReason: 'login_button',
+      expectedUrl: 'https://www.goofish.com/personal',
+    },
+    {
+      name: 'missing_markers',
+      page: makeMockPage({
+        url: 'https://www.goofish.com/personal?tab=1',
+        bodyText: '加载中',
+      }),
+      expectedReason: 'missing_markers',
+      expectedUrl: 'https://www.goofish.com/personal',
+    },
+  ];
+
+  for (const tc of cases) {
+    const diagnostics = [];
+    tc.page.wait = async () => {};
+    await assert.rejects(
+      () => checkAuth(tc.page, {
+        allowHydrationRetry: true,
+        hydrationWaitSchedule: [0.01],
+        onDiagnostic: (line) => diagnostics.push(line),
+      }),
+      (err) => err instanceof AuthRequiredError || err.exitCode === 77,
+      tc.name
+    );
+    assert.equal(diagnostics.length, 1, tc.name);
+    assert.match(diagnostics[0], new RegExp(`reason=${tc.expectedReason}\\b`), tc.name);
+    assert.match(diagnostics[0], new RegExp(`url=${tc.expectedUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`), tc.name);
+    assert.match(diagnostics[0], /attempts=2 waited_sec=0\.01/, tc.name);
+    assert.doesNotMatch(diagnostics[0], /secret123|secret=abc|sid=xyz/, tc.name);
+  }
+});

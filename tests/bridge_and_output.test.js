@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -63,6 +64,52 @@ test('findConnectedProfile avoids hardcoded contextId and honors explicit prefer
 
   const legacy = JSON.stringify({ ok: true, data: { extensionConnected: true } });
   assert.equal(findConnectedProfile(legacy, { env: {} }).connected, true);
+});
+
+test('findConnectedProfile honors browser-profiles.json defaultContextId when daemon status omits default', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'goofish-profiles-'));
+  try {
+    const configPath = path.join(tmpDir, 'browser-profiles.json');
+    fs.writeFileSync(configPath, JSON.stringify({ defaultContextId: 'ctx_second' }));
+
+    const status = JSON.stringify({
+      ok: true,
+      data: {
+        extensionConnected: false,
+        profileRequired: true,
+        profiles: [
+          { contextId: 'ctx_first', extensionConnected: true },
+          { contextId: 'ctx_second', extensionConnected: true },
+        ],
+      },
+    });
+
+    const picked = findConnectedProfile(status, { env: {}, profileConfigPath: configPath });
+    assert.equal(picked.connected, true);
+    assert.equal(picked.profile.contextId, 'ctx_second');
+
+    // Explicit env override still wins over browser-profiles.json
+    const overridden = findConnectedProfile(status, {
+      env: { GOOFISH_PROFILE_CONTEXT: 'ctx_first' },
+      profileConfigPath: configPath,
+    });
+    assert.equal(overridden.connected, true);
+    assert.equal(overridden.profile.contextId, 'ctx_first');
+
+    // Malformed config falls back safely without throwing
+    fs.writeFileSync(configPath, '{broken json');
+    const fallback = findConnectedProfile(status, { env: {}, profileConfigPath: configPath });
+    assert.equal(fallback.connected, true);
+    assert.equal(fallback.profile.contextId, 'ctx_first');
+
+    // Disconnected configured default falls back to connected profile
+    fs.writeFileSync(configPath, JSON.stringify({ defaultContextId: 'ctx_offline' }));
+    const offlineFallback = findConnectedProfile(status, { env: {}, profileConfigPath: configPath });
+    assert.equal(offlineFallback.connected, true);
+    assert.equal(offlineFallback.profile.contextId, 'ctx_first');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('resolveChromeProfileDir never returns a missing Chrome profile directory', () => {

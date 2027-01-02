@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Sanitized `checkAuth` Diagnostics & `defaultContextId` Profile Resolution (`clis/goofish/_shared.js`, `src/bridge.js`, `tests/auth_guard.test.js`, `tests/bridge_and_output.test.js`)**:
+  - Updated `checkAuth(page)` in `clis/goofish/_shared.js` to emit a single sanitized stderr diagnostic (`reason`, origin+pathname URL without query/hash, attempt count, and elapsed wait time) when failing closed with `AUTH_REQUIRED` (exit 77), leaving stdout JSON untouched so cold-wake races on `/personal` and `/search` can be distinguished by evidence (`auth_redirect`, `login_iframe`, `login_button`, `missing_markers`).
+  - Updated `findConnectedProfile()` in `src/bridge.js` to read OpenCLI's `defaultContextId` from `~/.opencli/browser-profiles.json` when `opencli daemon status` omits `default: true` across multiple connected browser profiles (injectable `profileConfigPath` option for pure tests), eliminating array-order dependence.
 - **Progressive Cold-Wake Hydration Polling & Watch Retry Stdout Purity (`clis/goofish/_shared.js`, `bin/xy-chat.js`, `tests/auth_guard.test.js`)**:
   - Updated `checkAuth(page)` in `clis/goofish/_shared.js` from a single fixed 2.5s retry to a bounded progressive wait schedule (`[1.5s, 2.5s]`, up to 4.0s total) while preserving `hydrationWaitSec` override compatibility and strict fail-closed `AUTH_REQUIRED` behavior.
   - Buffered non-`--daemon` `xy-chat watch` attempts in `bin/xy-chat.js` so a retried exit `69`/`77` discards the stale attempt-1 error JSON instead of concatenating two JSON envelopes onto stdout; verified `whoami` probe returns non-empty rows via `extractOpenCliRows` before retrying exit `77`, and bumped retry settle delay from 2.0s to 2.5s.

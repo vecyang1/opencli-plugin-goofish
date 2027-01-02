@@ -245,15 +245,23 @@ export async function safeGoto(page, url, options = {}) {
  */
 export async function checkAuth(page, options = {}) {
   const evaluateAuth = () => page.evaluate(() => {
-    const url = String(window.location.href || '');
-    if (url.includes('login.m.taobao.com') || url.includes('passport.goofish.com') || url.includes('sec.taobao.com')) {
-      return false;
+    const rawUrl = String(window.location.href || '');
+    let safeUrl = '';
+    try {
+      const parsed = new URL(rawUrl);
+      safeUrl = `${parsed.origin}${parsed.pathname}`;
+    } catch {
+      safeUrl = rawUrl.split('?')[0].split('#')[0];
+    }
+
+    if (rawUrl.includes('login.m.taobao.com') || rawUrl.includes('passport.goofish.com') || rawUrl.includes('sec.taobao.com')) {
+      return { ok: false, reason: 'auth_redirect', url: safeUrl };
     }
 
     // Embedded mini_login iframe indicates unauthenticated state even when background URL remains /search or /
     const loginIframe = document.querySelector('iframe[src*="passport.goofish.com"], iframe[src*="login.m.taobao.com"]');
     if (loginIframe) {
-      return false;
+      return { ok: false, reason: 'login_iframe', url: safeUrl };
     }
 
     const loginLabels = new Set(['登录', '立即登录', '扫码登录', '请登录']);
@@ -285,7 +293,7 @@ export async function checkAuth(page, options = {}) {
     });
 
     if (hasLoginButton && !hasPersonalLink) {
-      return false;
+      return { ok: false, reason: 'login_button', url: safeUrl };
     }
 
     // 4. Check for core page markers
@@ -298,19 +306,35 @@ export async function checkAuth(page, options = {}) {
       (bodyText.includes('基本信息') && bodyText.includes('会员名'))
     );
 
-    return hasPersonalLink || (hasTradeNav && hasKeywords);
+    if (hasPersonalLink || (hasTradeNav && hasKeywords)) {
+      return { ok: true, reason: 'ok', url: safeUrl };
+    }
+    return { ok: false, reason: 'missing_markers', url: safeUrl };
   });
 
-  let isAuthed = await evaluateAuth();
+  const normalizeAuthResult = (res) => {
+    if (res && typeof res === 'object' && 'ok' in res) {
+      return {
+        ok: Boolean(res.ok),
+        reason: String(res.reason || (res.ok ? 'ok' : 'unknown')),
+        url: String(res.url || ''),
+      };
+    }
+    return { ok: Boolean(res), reason: res ? 'ok' : 'unknown', url: '' };
+  };
+
+  let authResult = normalizeAuthResult(await evaluateAuth());
+  let attempts = 1;
+  let waitedSec = 0;
 
   // Cold-wake SPA hydration grace window: xdomain-storage / MTOP session may lag behind settleMs on dormant tabs.
   // Progressive bounded polling checks early (1.5s) and extends to 4.0s total before failing closed with exit 77.
-  if (!isAuthed && (!isTestEnv() || options.allowHydrationRetry)) {
+  if (!authResult.ok && (!isTestEnv() || options.allowHydrationRetry)) {
     const waitSchedule = Array.isArray(options.hydrationWaitSchedule)
       ? options.hydrationWaitSchedule
       : (options.hydrationWaitSec !== undefined ? [options.hydrationWaitSec] : [1.5, 2.5]);
     for (const waitSec of waitSchedule) {
-      if (isAuthed) break;
+      if (authResult.ok) break;
       const sec = Number(waitSec);
       if (!Number.isFinite(sec) || sec <= 0) continue;
       if (typeof page.wait === 'function') {
@@ -318,11 +342,19 @@ export async function checkAuth(page, options = {}) {
       } else {
         await new Promise(r => setTimeout(r, sec * 1000));
       }
-      isAuthed = await evaluateAuth();
+      waitedSec += sec;
+      attempts += 1;
+      authResult = normalizeAuthResult(await evaluateAuth());
     }
   }
 
-  if (!isAuthed) {
+  if (!authResult.ok) {
+    const diagLine = `[goofish:auth] AUTH_REQUIRED reason=${authResult.reason} url=${authResult.url || 'unknown'} attempts=${attempts} waited_sec=${Number(waitedSec.toFixed(2))}`;
+    if (typeof options.onDiagnostic === 'function') {
+      options.onDiagnostic(diagLine);
+    } else if (!isTestEnv()) {
+      console.error(diagLine);
+    }
     throw new AuthRequiredError('goofish');
   }
 

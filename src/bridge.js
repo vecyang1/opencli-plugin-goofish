@@ -81,17 +81,32 @@ export function extractOpenCliRows(raw) {
   return [];
 }
 
+function readConfiguredDefaultContextId(profileConfigPath) {
+  if (!profileConfigPath) return '';
+  try {
+    const parsed = JSON.parse(fs.readFileSync(profileConfigPath, 'utf-8'));
+    const value = typeof parsed?.defaultContextId === 'string' ? parsed.defaultContextId.trim() : '';
+    return value;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Inspect `opencli daemon status` output and find an active connected profile.
  * If `preferred` is set (via GOOFISH_PROFILE_CONTEXT / OPENCLI_PROFILE), only match
- * that contextId or alias. Otherwise accept the default connected profile or any
- * connected profile instead of hardcoding a single machine's contextId.
+ * that contextId or alias. Otherwise honor `default: true` from daemon status, then
+ * OpenCLI's configured `defaultContextId` (browser-profiles.json, since `daemon status`
+ * omits `default`), before falling back to the first connected profile.
  */
 export function findConnectedProfile(daemonStatusRaw, options = {}) {
   const env = options.env || process.env;
   const preferred = String(
     options.preferred ?? env.GOOFISH_PROFILE_CONTEXT ?? env.OPENCLI_PROFILE ?? ''
   ).trim();
+  const profileConfigPath = 'profileConfigPath' in options
+    ? options.profileConfigPath
+    : path.join(env.HOME || os.homedir(), '.opencli', 'browser-profiles.json');
 
   const json = parseOpenCliJson(daemonStatusRaw);
   if (!json || typeof json !== 'object') {
@@ -107,7 +122,15 @@ export function findConnectedProfile(daemonStatusRaw, options = {}) {
       const matched = active.find((p) => p.contextId === preferred || p.alias === preferred) || null;
       return { connected: Boolean(matched), profile: matched, preferred };
     }
-    const chosen = active.find((p) => p.default) || active[0] || null;
+    const daemonDefault = active.find((p) => p.default) || null;
+    if (daemonDefault) {
+      return { connected: true, profile: daemonDefault, preferred: '' };
+    }
+    const configDefaultId = readConfiguredDefaultContextId(profileConfigPath);
+    const configDefault = configDefaultId
+      ? active.find((p) => p.contextId === configDefaultId) || null
+      : null;
+    const chosen = configDefault || active[0] || null;
     return { connected: Boolean(chosen), profile: chosen, preferred: '' };
   }
 
